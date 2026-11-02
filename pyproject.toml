@@ -1,0 +1,38 @@
+[project]
+name = "patchwork"
+version = "0.1.0"
+description = "An agent that fixes real bugs, or tells you why it couldn’t."
+readme = "README.md"
+authors = [
+    { name = "Pandelis", email = "pandelissym@outlook.com" }
+]
+requires-python = ">=3.14"
+dependencies = []
+
+[project.scripts]
+patchwork = "patchwork:main"
+
+[build-system]
+requires = ["uv_build>=0.11.14,<0.12.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pre-commit>=4.7.0",
+    "pytest>=9.2.0",
+    "pytest-cov>=7.1.0",
+    "ruff>=0.17.3",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py314"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --strict-markers"
+markers = ["docker: needs a running Docker daemon", "llm: makes real API calls (costs money)", "slow: long-running"]
