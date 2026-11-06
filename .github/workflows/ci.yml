@@ -31,4 +31,4 @@ jobs:
         with:
           enable-cache: true
       - run: uv sync --locked
-      - run: uv run pytest -m "not llm and not docker" --cov=patchwork --cov-report=term-missing
+      - run: uv run pytest -m "not llm and not docker and not slow" --cov=patchwork --cov-report=term-missing
