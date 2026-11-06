@@ -8,7 +8,7 @@ from typing import Protocol
 
 from pydantic import BaseModel
 
-from patchwork.dataset.schema import Category, Issue
+from patchwork.dataset.schema import Issue
 from patchwork.trace import TraceWriter
 
 
@@ -28,13 +28,6 @@ class Task(BaseModel):
         )
 
 
-class TriageResult(BaseModel):
-    category: Category
-    labels: list[str] = []
-    duplicate_of: int | None = None
-    rationale: str | None = None
-
-
 @dataclass
 class RunContext:
     trace: TraceWriter
@@ -43,8 +36,6 @@ class RunContext:
 
 class Solver(Protocol):
     name: str
-
-    def triage(self, task: Task, ctx: RunContext) -> TriageResult: ...
 
     def localize(self, task: Task, repo_path: Path, ctx: RunContext) -> list[str]:
         """Return repo-relative source paths, most likely culprit first."""

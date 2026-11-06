@@ -8,7 +8,6 @@ from typing import Literal
 
 from pydantic import BaseModel
 
-Category = Literal["bug", "feature", "question", "duplicate"]
 Split = Literal["dev", "test"]
 
 
@@ -21,7 +20,6 @@ class Issue(BaseModel):
     title: str
     body: str
     labels: list[str]
-    category: Category | None  # derived from maintainer labels / issue type; None if unknown
     created_at: datetime
     base_commit: str  # the commit right before the fix
     fix_pr: int

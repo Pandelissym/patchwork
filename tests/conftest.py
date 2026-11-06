@@ -60,7 +60,6 @@ def _make_issue(number: int, base: str, fix: str, **overrides) -> Issue:
         "title": "parse_option splits option values containing '='",
         "body": "Passing `--opt a=b=c` to the command line parser drops `=c`.",
         "labels": ["bug"],
-        "category": "bug",
         "created_at": datetime(2025, 1, 1, tzinfo=UTC),
         "base_commit": base,
         "fix_pr": number + 1,

@@ -5,7 +5,6 @@ import pytest
 
 from patchwork.dataset.mine import (
     build_issue,
-    derive_category,
     is_source_path,
     is_test_path,
     mine_repo,
@@ -55,7 +54,6 @@ def issue_node(prs, state_reason="COMPLETED", labels=("bug",)):
         "body": None,
         "createdAt": "2025-03-01T00:00:00Z",
         "stateReason": state_reason,
-        "issueType": None,
         "labels": {"nodes": [{"name": n} for n in labels]},
         "closedByPullRequestsReferences": {"nodes": prs},
     }
@@ -98,20 +96,6 @@ def test_split_diff_keys_by_path():
     assert chunks["tests/test_core.py"] == TEST_CHUNK
 
 
-@pytest.mark.parametrize(
-    ("labels", "issue_type", "expected"),
-    [
-        (["Bug"], None, "bug"),
-        (["type: enhancement"], None, "feature"),
-        (["duplicate", "bug"], None, "duplicate"),
-        ([], "Feature", "feature"),
-        (["help wanted"], None, None),
-    ],
-)
-def test_derive_category(labels, issue_type, expected):
-    assert derive_category(labels, issue_type) == expected
-
-
 def test_select_pr_accepts_single_merged_pr():
     pr = pr_node(["src/pkg/core.py"])
     unmerged = pr_node([], merged=False, number=12)
@@ -138,7 +122,7 @@ def test_build_issue_splits_patch_and_records_ground_truth():
     assert reason is None
     assert issue.id == "acme__widgets-10"
     assert issue.body == ""
-    assert issue.category == "bug"
+    assert issue.labels == ["bug"]
     assert issue.src_files_changed == ["src/pkg/core.py"]
     assert issue.test_files_changed == ["tests/test_core.py"]
     assert issue.test_patch == TEST_CHUNK

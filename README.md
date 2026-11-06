@@ -12,7 +12,7 @@ design.
 | Phase | What | State |
 | --- | --- | --- |
 | 1 | Dataset, eval harness, trace format | done |
-| 2 | LLM triage and localization | next |
+| 2 | LLM localization | next |
 | 3 | Docker sandbox and reproduction | planned |
 | 4 | Fixing, escalation, budgets | planned |
 | 5 | Experiments and trace viewer | planned |
@@ -70,18 +70,26 @@ Agents only ever see the issue text and a snapshot of the repo at `base_commit`.
 
 ### Baseline (no LLM)
 
-`--solver baseline` labels every issue as a bug and ranks files with BM25 over the issue text.
-Later stages have to beat it.
+`--solver baseline` ranks source files with BM25 over the issue text. The LLM localizer has to
+beat it.
 
 | Metric (dev split, 79 issues) | Baseline |
 | --- | --- |
-| Triage label accuracy | 72.7% (only 11 issues carry a usable maintainer label) |
 | File recall@1 | 79.7% |
 | File recall@5 | 97.5% |
 
 These repos have between 3 and 19 source files, so file-level recall@5 is close to guaranteed. A
 finer-grained localization metric (function-level) is planned before LLM localization is compared
 against this baseline.
+
+### Why there is no triage stage
+
+The proposal included a triage stage (bug / feature / question / duplicate). It was dropped. Every
+issue in the dataset was selected because a merged PR fixed it with tests, so questions and
+duplicates are excluded by construction, and only 11 of 79 dev issues carry a usable maintainer
+label. A label-accuracy score on this set would not measure anything. The one triage decision
+that matters, whether the expected behavior is clear enough to attempt a fix, becomes an
+escalation rule in Phase 4 and is scored by escalation precision.
 
 ## Development
 

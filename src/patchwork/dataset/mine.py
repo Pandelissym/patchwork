@@ -11,7 +11,7 @@ from pathlib import PurePosixPath
 from typing import Any
 
 from patchwork.dataset.github import GitHubClient
-from patchwork.dataset.schema import Category, Issue
+from patchwork.dataset.schema import Issue
 from patchwork.dataset.split import assign_split
 from patchwork.repo.checkout import RepoCache, git
 
@@ -23,7 +23,6 @@ query($owner: String!, $name: String!, $after: String) {
       pageInfo { hasNextPage endCursor }
       nodes {
         number title body createdAt stateReason
-        issueType { name }
         labels(first: 30) { nodes { name } }
         closedByPullRequestsReferences(first: 10, includeClosedPrs: true) {
           nodes {
@@ -76,20 +75,6 @@ def split_diff(diff: str) -> dict[str, str]:
     return chunks
 
 
-def derive_category(labels: list[str], issue_type: str | None) -> Category | None:
-    names = [n.lower() for n in labels] + ([issue_type.lower()] if issue_type else [])
-    rules: list[tuple[Category, tuple[str, ...]]] = [
-        ("duplicate", ("duplicate",)),
-        ("question", ("question", "support")),
-        ("feature", ("feature", "enhancement")),
-        ("bug", ("bug", "regression", "defect")),
-    ]
-    for category, needles in rules:
-        if any(needle in name for name in names for needle in needles):
-            return category
-    return None
-
-
 @dataclass
 class MineReport:
     repo: str
@@ -134,7 +119,6 @@ def build_issue(
         return None, "needs_network"
 
     labels = [lbl["name"] for lbl in node["labels"]["nodes"]]
-    issue_type = (node.get("issueType") or {}).get("name")
     issue_id = Issue.make_id(repo, node["number"])
     return (
         Issue(
@@ -144,7 +128,6 @@ def build_issue(
             title=node["title"],
             body=node.get("body") or "",
             labels=labels,
-            category=derive_category(labels, issue_type),
             created_at=node["createdAt"],
             base_commit=base_commit,
             fix_pr=pr["number"],

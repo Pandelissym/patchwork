@@ -8,7 +8,7 @@ from collections import Counter
 from pathlib import Path, PurePosixPath
 
 from patchwork.dataset.mine import is_source_path
-from patchwork.eval.solver import RunContext, Task, TriageResult
+from patchwork.eval.solver import RunContext, Task
 from patchwork.repo import list_source_files
 
 _WORD = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
@@ -98,13 +98,10 @@ def mentioned_paths(text: str, candidates: list[str]) -> list[str]:
 
 
 class BaselineSolver:
-    """Majority-class triage plus BM25 file ranking over the issue text."""
+    """BM25 file ranking over the issue text."""
 
     name = "baseline"
     PATH_WEIGHT = 3
-
-    def triage(self, task: Task, ctx: RunContext) -> TriageResult:
-        return TriageResult(category="bug", rationale="majority class")
 
     def localize(self, task: Task, repo_path: Path, ctx: RunContext) -> list[str]:
         files = [f for f in list_source_files(repo_path) if is_source_path(f)]

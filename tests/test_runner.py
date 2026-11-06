@@ -2,7 +2,6 @@ import json
 
 from patchwork.eval.baselines import BaselineSolver
 from patchwork.eval.runner import run_eval, select_issues
-from patchwork.eval.solver import TriageResult
 from patchwork.repo import RepoCache
 from patchwork.trace import read_trace
 
@@ -11,7 +10,7 @@ def test_run_eval_end_to_end(local_remote, make_issue, tmp_path):
     root, base, fix = local_remote
     issues = [
         make_issue(1, base, fix, split="dev"),
-        make_issue(2, base, fix, split="dev", category=None),
+        make_issue(2, base, fix, split="dev"),
         make_issue(3, base, fix, split="test"),
     ]
     cache = RepoCache(tmp_path / "cache", remote_template=str(root / "{repo}"))
@@ -24,16 +23,13 @@ def test_run_eval_end_to_end(local_remote, make_issue, tmp_path):
     metrics = results["metrics"]
     assert metrics["n_issues"] == 2
     assert metrics["n_errors"] == 0
-    assert metrics["triage"] == {"label_accuracy": 1.0, "n_labeled": 1}
+    assert "triage" not in metrics
     assert metrics["localize"]["recall@1"] == 1.0
     assert metrics["fix"]["resolution_rate"] is None
     assert (run_dir / "summary.md").read_text().startswith("# Run `r1`")
 
     events = read_trace(run_dir / "traces" / "acme__widgets-1.jsonl")
     assert [(e.stage, e.kind) for e in events if e.kind != "tool_call"] == [
-        ("triage", "stage_start"),
-        ("triage", "stage_end"),
-        ("triage", "result"),
         ("localize", "stage_start"),
         ("localize", "stage_end"),
         ("localize", "result"),
@@ -44,26 +40,33 @@ def test_run_eval_end_to_end(local_remote, make_issue, tmp_path):
     assert "split('=')" in (snapshot / "src/widgets/parser.py").read_text()
 
 
-class ExplodingTriage(BaselineSolver):
-    name = "exploding"
+class FlakyLocalizer(BaselineSolver):
+    name = "flaky"
 
-    def triage(self, task, ctx) -> TriageResult:
-        raise ValueError("model returned garbage")
+    def localize(self, task, repo_path, ctx):
+        if task.number == 1:
+            raise ValueError("model returned garbage")
+        return super().localize(task, repo_path, ctx)
 
 
 def test_stage_errors_are_recorded_not_raised(local_remote, make_issue, tmp_path):
     root, base, fix = local_remote
-    issues = [make_issue(1, base, fix, split="dev"), make_issue(2, "0" * 40, fix, split="dev")]
+    issues = [
+        make_issue(1, base, fix, split="dev"),
+        make_issue(2, base, fix, split="dev"),
+        make_issue(3, "0" * 40, fix, split="dev"),
+    ]
     cache = RepoCache(tmp_path / "cache", remote_template=str(root / "{repo}"))
 
-    run_dir = run_eval(issues, ExplodingTriage(), cache, tmp_path / "runs", split="dev")
+    run_dir = run_eval(issues, FlakyLocalizer(), cache, tmp_path / "runs", split="dev")
 
     rows = {r["id"]: r for r in json.loads((run_dir / "results.json").read_text())["issues"]}
-    assert rows["acme__widgets-1"]["errors"] == {"triage": "ValueError: model returned garbage"}
-    assert rows["acme__widgets-1"]["hits"]["@1"] is True  # localize still ran
-    assert set(rows["acme__widgets-2"]["errors"]) == {"triage", "localize"}  # unknown commit
+    assert rows["acme__widgets-1"]["errors"] == {"localize": "ValueError: model returned garbage"}
+    assert rows["acme__widgets-2"]["errors"] == {}  # later issues still run
+    assert rows["acme__widgets-2"]["hits"]["@1"] is True
+    assert set(rows["acme__widgets-3"]["errors"]) == {"localize"}  # unknown commit
     events = read_trace(run_dir / "traces" / "acme__widgets-1.jsonl")
-    assert any(e.kind == "error" and e.stage == "triage" for e in events)
+    assert any(e.kind == "error" and e.stage == "localize" for e in events)
 
 
 def test_select_issues_is_deterministic_and_limited(local_remote, make_issue):

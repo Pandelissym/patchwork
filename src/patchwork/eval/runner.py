@@ -15,7 +15,7 @@ from typing import Any
 from pydantic import BaseModel
 
 from patchwork.dataset.schema import Issue
-from patchwork.eval.metrics import hit_at_k, label_accuracy, mean
+from patchwork.eval.metrics import hit_at_k, mean
 from patchwork.eval.solver import RunContext, Solver, Task
 from patchwork.repo import RepoCache
 from patchwork.trace import TraceWriter
@@ -27,8 +27,6 @@ class IssueResult(BaseModel):
     id: str
     repo: str
     split: str
-    gold_category: str | None
-    pred_category: str | None = None
     gold_files: list[str]
     ranked_files: list[str] = []
     n_candidates: int | None = None  # files the solver ranked; recall@k is trivial if <= k
@@ -69,19 +67,12 @@ def run_issue(
         id=issue.id,
         repo=issue.repo,
         split=issue.split,
-        gold_category=issue.category,
         gold_files=issue.src_files_changed,
     )
     task = Task.from_issue(issue)
     start = time.perf_counter()
     with TraceWriter(run_dir, run_id, issue.id) as trace:
         ctx = RunContext(trace=trace)
-        try:
-            triage = _run_stage("triage", ctx, lambda: solver.triage(task, ctx))
-            row.pred_category = triage.category
-            trace.emit("triage", "result", result=triage.model_dump())
-        except Exception as exc:
-            row.errors["triage"] = f"{type(exc).__name__}: {exc}"
         try:
             repo_path = cache.export(issue.repo, issue.base_commit)
             ranked = _run_stage("localize", ctx, lambda: solver.localize(task, repo_path, ctx))
@@ -100,10 +91,6 @@ def aggregate(rows: list[IssueResult]) -> dict[str, Any]:
     return {
         "n_issues": len(rows),
         "n_errors": sum(bool(r.errors) for r in rows),
-        "triage": {
-            "label_accuracy": label_accuracy((r.pred_category, r.gold_category) for r in rows),
-            "n_labeled": sum(r.gold_category is not None for r in rows),
-        },
         "localize": {
             **{f"recall@{k}": mean(r.hits[f"@{k}"] for r in localized) for k in K_VALUES},
             "n_scored": len(localized),
@@ -140,8 +127,6 @@ def render_summary(results: dict[str, Any]) -> str:
         "",
         "| Stage | Metric | Value | n |",
         "| --- | --- | --- | --- |",
-        f"| Triage | Label accuracy | {_fmt(m['triage']['label_accuracy'])}"
-        f" | {m['triage']['n_labeled']} |",
     ]
     for k in K_VALUES:
         lines.append(

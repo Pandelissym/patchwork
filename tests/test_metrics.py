@@ -1,15 +1,4 @@
-import pytest
-
-from patchwork.eval.metrics import hit_at_k, label_accuracy, mean
-
-
-def test_label_accuracy_ignores_unlabeled():
-    pairs = [("bug", "bug"), ("bug", "feature"), ("bug", None)]
-    assert label_accuracy(pairs) == pytest.approx(0.5)
-
-
-def test_label_accuracy_without_gold_is_none():
-    assert label_accuracy([("bug", None)]) is None
+from patchwork.eval.metrics import hit_at_k, mean
 
 
 def test_hit_at_k():
