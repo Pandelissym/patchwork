@@ -1,0 +1,16 @@
+# Candidate repositories for the evaluation dataset.
+# Pure-Python, fast pytest suites, simple dependency setup.
+# Also mined and dropped for low yield (since 2024-01-01): marshmallow (13), dateutil (1).
+# `since` keeps issues recent, to limit training-data contamination.
+
+[[repo]]
+name = "pallets/click"
+since = "2024-01-01"
+
+[[repo]]
+name = "python-attrs/attrs"
+since = "2024-01-01"
+
+[[repo]]
+name = "more-itertools/more-itertools"
+since = "2024-01-01"
