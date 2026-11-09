@@ -1,0 +1,149 @@
+"""``patchwork`` command-line entry point."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import tomllib
+from datetime import UTC, datetime
+from pathlib import Path
+
+from patchwork.dataset import assign_split, load_issues, read_issues, write_issues
+from patchwork.repo import RepoCache
+
+DEFAULT_DATA = Path("data")
+DEFAULT_CACHE = Path(".cache")
+DEFAULT_RUNS = Path("runs")
+
+
+def _load_repo_config(data_dir: Path) -> dict[str, dict]:
+    with (data_dir / "repos.toml").open("rb") as fh:
+        return {r["name"]: r for r in tomllib.load(fh)["repo"]}
+
+
+def cmd_mine(args: argparse.Namespace) -> int:
+    from patchwork.dataset.github import GitHubClient
+    from patchwork.dataset.mine import mine_repo
+
+    config = _load_repo_config(args.data)
+    names = list(config) if args.repo == ["all"] else args.repo
+    unknown = [n for n in names if n not in config]
+    if unknown:
+        print(f"Not in {args.data / 'repos.toml'}: {', '.join(unknown)}", file=sys.stderr)
+        return 2
+    client, cache = GitHubClient(), RepoCache(args.cache)
+    try:
+        for name in names:
+            since = datetime.fromisoformat(args.since or config[name]["since"]).replace(tzinfo=UTC)
+            report = mine_repo(client, cache, name, since)
+            write_issues(args.data / "issues" / f"{name.replace('/', '__')}.jsonl", report.kept)
+            rejected = ", ".join(f"{k}={v}" for k, v in report.rejected.most_common())
+            print(f"{name}: kept {len(report.kept)} | rejected {rejected or 'none'}")
+    finally:
+        client.close()
+    return 0
+
+
+def cmd_split(args: argparse.Namespace) -> int:
+    issues_dir = args.data / "issues"
+    for path in sorted(issues_dir.glob("*.jsonl")):
+        issues = read_issues(path)
+        for issue in issues:
+            issue.split = assign_split(issue.id)
+        write_issues(path, issues)
+    issues = load_issues(issues_dir)
+    by_repo: dict[str, dict[str, int]] = {}
+    for i in issues:
+        by_repo.setdefault(i.repo, {"dev": 0, "test": 0})[i.split] += 1
+    for repo, counts in sorted(by_repo.items()):
+        print(f"{repo}: dev {counts['dev']} · test {counts['test']}")
+    print(f"total: {len(issues)}")
+    return 0
+
+
+def cmd_eval(args: argparse.Namespace) -> int:
+    from patchwork.eval import SOLVERS, run_eval
+
+    if args.split in ("test", "all") and not args.milestone:
+        print(
+            "The test split is held out for milestone runs; pass --milestone to use it.",
+            file=sys.stderr,
+        )
+        return 2
+    issues = load_issues(args.data / "issues")
+    if not issues:
+        print(f"No issues in {args.data / 'issues'}; run `patchwork mine` first.", file=sys.stderr)
+        return 2
+    solver = SOLVERS[args.solver]()
+
+    def progress(row) -> None:
+        hit = row.hits.get("@5")
+        status = "error" if row.errors else ("hit@5" if hit else "miss@5")
+        print(f"  {row.id}: {status} ({row.duration_s:.1f}s)", flush=True)
+
+    run_dir = run_eval(
+        issues,
+        solver,
+        RepoCache(args.cache),
+        args.runs,
+        split=args.split,
+        limit=args.limit,
+        on_issue=progress,
+    )
+    print()
+    print((run_dir / "summary.md").read_text().split("\n\n| Issue")[0])
+    print(f"\nWrote {run_dir / 'results.json'}")
+    return 0
+
+
+def cmd_show(args: argparse.Namespace) -> int:
+    summary = args.run_dir / "summary.md"
+    if summary.exists():
+        print(summary.read_text())
+        return 0
+    results = args.run_dir / "results.json"
+    if not results.exists():
+        print(f"No results in {args.run_dir}", file=sys.stderr)
+        return 2
+    print(json.dumps(json.loads(results.read_text())["metrics"], indent=2))
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="patchwork", description="An agent that fixes real bugs, or tells you why it couldn't."
+    )
+    parser.add_argument("--data", type=Path, default=DEFAULT_DATA, help="dataset directory")
+    parser.add_argument("--cache", type=Path, default=DEFAULT_CACHE, help="git cache directory")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    mine = sub.add_parser("mine", help="mine closed, PR-fixed issues from GitHub")
+    mine.add_argument("--repo", nargs="+", default=["all"], help="owner/name, or 'all'")
+    mine.add_argument("--since", help="override the per-repo cutoff date (YYYY-MM-DD)")
+    mine.set_defaults(func=cmd_mine)
+
+    split = sub.add_parser("split", help="(re)assign dev/test splits and print counts")
+    split.set_defaults(func=cmd_split)
+
+    ev = sub.add_parser("eval", help="run a solver over the dataset")
+    ev.add_argument("--solver", default="baseline", choices=["baseline"])
+    ev.add_argument("--split", default="dev", choices=["dev", "test", "all"])
+    ev.add_argument("--limit", type=int, help="only run the first N selected issues")
+    ev.add_argument("--runs", type=Path, default=DEFAULT_RUNS, help="output directory")
+    ev.add_argument("--milestone", action="store_true", help="allow the held-out test split")
+    ev.set_defaults(func=cmd_eval)
+
+    show = sub.add_parser("show", help="print a run's summary")
+    show.add_argument("run_dir", type=Path)
+    show.set_defaults(func=cmd_show)
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    return args.func(args)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
