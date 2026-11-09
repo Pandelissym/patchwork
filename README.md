@@ -4,16 +4,17 @@ An agent that fixes real bugs, or tells you why it couldn't.
 
 Patchwork takes a GitHub bug report and either produces a verified fix or escalates it to a human
 with a summary of what it tried. It is measured on historical issues from open-source Python repos
-whose real fixes are known. See [the project proposal](docs/project-description.md) for the full
-design.
+whose real fixes are known. See [the project proposal](docs/project-description.md) for the
+original design, and the [architecture decision records](docs/adr/README.md) for what has changed
+since and why.
 
 ## Status
 
 | Phase | What | State |
 | --- | --- | --- |
 | 1 | Dataset, eval harness, trace format | done |
-| 2 | LLM localization | next |
-| 3 | Docker sandbox and reproduction | planned |
+| 2 | Triage and localization | dropped as stages ([ADR 0004](docs/adr/0004-drop-the-triage-stage.md), [ADR 0005](docs/adr/0005-localization-inside-the-agent-loop.md)) |
+| 3 | Docker sandbox and reproduction | next |
 | 4 | Fixing, escalation, budgets | planned |
 | 5 | Experiments and trace viewer | planned |
 | 6 | Demo app and write-up | planned |
@@ -36,7 +37,7 @@ later and closed by a single merged PR that changed both source and tests. Every
 
 - the issue text and maintainer labels
 - the pre-fix commit (`base_commit`) and the fix commit
-- the source files the fix changed, which are the ground truth for localization
+- the source files the fix changed
 - the fix and the test changes as separate patches
 
 About 30% of issues are assigned to a held-out `test` split by hashing the issue id.
@@ -66,30 +67,36 @@ Each run writes `runs/<run-id>/`:
   duration)
 
 Agents only ever see the issue text and a snapshot of the repo at `base_commit`. The snapshot is a
-`git archive` export, so there is no history through which the real fix could leak.
+`git archive` export, so there is no history through which the real fix could leak
+([ADR 0002](docs/adr/0002-history-free-repo-snapshots.md)).
 
 ### Baseline (no LLM)
 
-`--solver baseline` ranks source files with BM25 over the issue text. The LLM localizer has to
-beat it.
+`--solver baseline` ranks source files with BM25 over the issue text. It is kept as a reference
+point.
 
 | Metric (dev split, 79 issues) | Baseline |
 | --- | --- |
 | File recall@1 | 79.7% |
 | File recall@5 | 97.5% |
 
-These repos have between 3 and 19 source files, so file-level recall@5 is close to guaranteed. A
-finer-grained localization metric (function-level) is planned before LLM localization is compared
-against this baseline.
+These repos have between 3 and 19 source files, so finding the right file is easy for any method.
+That is why localization is part of the agent's loop rather than a separately scored stage. Whether
+the agent looked in the right place is measured from its traces instead
+([ADR 0005](docs/adr/0005-localization-inside-the-agent-loop.md)).
 
-### Why there is no triage stage
+## Design decisions
 
-The proposal included a triage stage (bug / feature / question / duplicate). It was dropped. Every
-issue in the dataset was selected because a merged PR fixed it with tests, so questions and
-duplicates are excluded by construction, and only 11 of 79 dev issues carry a usable maintainer
-label. A label-accuracy score on this set would not measure anything. The one triage decision
-that matters, whether the expected behavior is clear enough to attempt a fix, becomes an
-escalation rule in Phase 4 and is scored by escalation precision.
+The main changes from the proposal so far:
+
+- **No triage stage.** The dataset only contains fixed issues, so a bug/feature/question
+  classifier can't be scored meaningfully on it. Deciding whether an issue is clear enough to
+  attempt becomes an escalation rule instead.
+- **No separate localization stage.** The agent finds the code with search and read tools while
+  reproducing and fixing. The localization experiment is dropped, which leaves three experiments:
+  orchestration, model routing and reproduce-first.
+
+Each decision, with the alternatives and their trade-offs, is in [docs/adr](docs/adr/README.md).
 
 ## Development
 

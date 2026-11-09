@@ -1,0 +1,18 @@
+# Architecture decision records
+
+Short records of the design decisions that shape patchwork, and why they were made. Where a
+decision changes the [project proposal](../project-description.md), the ADR takes precedence.
+
+| ADR | Decision | Status |
+| --- | --- | --- |
+| [0001](0001-dataset-repos-and-selection-rules.md) | Dataset: click, attrs and more-itertools, issues fixed by one PR | Accepted |
+| [0002](0002-history-free-repo-snapshots.md) | Agents see a history-free snapshot of the repo | Accepted |
+| [0003](0003-provider-agnostic-llm-interface.md) | Provider-agnostic LLM interface | Accepted |
+| [0004](0004-drop-the-triage-stage.md) | Drop the triage stage | Accepted |
+| [0005](0005-localization-inside-the-agent-loop.md) | Localization is part of the agent loop, not a stage | Accepted |
+
+## Adding one
+
+Copy [template.md](template.md) to the next number, e.g. `0006-short-title.md`, and add it to the
+table. Don't rewrite an accepted ADR when a decision changes: write a new one and mark the old one
+`Superseded by NNNN`.
