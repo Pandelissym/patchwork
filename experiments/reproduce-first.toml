@@ -17,6 +17,9 @@ name = "reproduce-first"
 solver = "agent-fsm"
 mode = "reproduce-first"
 model = "strong"
+# Identical to the orchestration experiment's fsm arm, so those runs are reused, not re-billed.
+# Run orchestration first.
+reuse = "orchestration/fsm"
 
 [[arm]]
 name = "fix-directly"
