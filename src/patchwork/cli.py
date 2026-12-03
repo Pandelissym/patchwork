@@ -76,6 +76,13 @@ def build_agent(args: argparse.Namespace):
         llm = AnthropicClient.from_env()
     except ValueError as exc:
         raise SetupError(f"{exc}. The agent solver calls the Anthropic API.") from exc
+    from patchwork.llm import LLMError
+    from patchwork.llm.anthropic import lookup_price
+
+    try:
+        lookup_price(args.model)
+    except LLMError as exc:
+        raise SetupError(str(exc)) from exc
     if not docker_available():
         raise SetupError("The Docker daemon is not reachable; the agent solver runs in Docker.")
     solver = AgentSolver(

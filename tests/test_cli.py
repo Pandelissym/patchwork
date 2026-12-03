@@ -129,3 +129,10 @@ def _issue_stub():
         test_patch="",
         split="dev",
     )
+
+
+def test_agent_solver_rejects_unpriced_model(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test")
+    write_issues(tmp_path / "issues" / "x.jsonl", [_issue_stub()])
+    assert main(["--data", str(tmp_path), "eval", "--solver", "agent", "--model", "mystery"]) == 2
+    assert "No pricing" in capsys.readouterr().err

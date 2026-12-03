@@ -128,6 +128,7 @@ def test_apply_patch_and_path_protection(sandbox, project):
     _, patch = project
     sandbox.apply_patch(patch)
     assert "split('=', 1)" in sandbox.read_file("src/widgets/parser.py")
+    assert not sandbox.exec(["sh", "-c", "ls /tmp/*.diff"]).ok  # no copy of the patch left
     with pytest.raises(SandboxError):
         sandbox.apply_patch(patch)  # already applied
 

@@ -182,7 +182,28 @@ def test_untrusted_issue_text_stays_inside_the_user_turn(
         ("conftest.py", False),
         ("src/widgets/parser.py", False),
         ("tests/data.txt", False),
+        ("tests/__init__.py", False),
+        ("tests/helpers.py", False),
+        ("src/pkg/testing/test_x.py", False),
     ],
 )
 def test_is_reproduction_path(path, ok):
     assert is_reproduction_path(path) is ok
+
+
+def test_calls_after_an_accepted_submit_are_skipped(task, sandbox, tmp_path):
+    result, _, _ = run(
+        task,
+        sandbox,
+        tmp_path,
+        [
+            reply(call("write_file", "1", path="tests/test_repro.py", content=TEST_BODY)),
+            reply(
+                call("submit_reproduction", "2", test_path="tests/test_repro.py", summary="s"),
+                call("write_file", "3", path="tests/test_repro.py", content="def test_x(): pass\n"),
+            ),
+        ],
+    )
+    assert result.status == "submitted"
+    assert result.files["tests/test_repro.py"] == TEST_BODY
+    assert "def test_x" not in sandbox.read_file("tests/test_repro.py")

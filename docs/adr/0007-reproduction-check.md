@@ -52,6 +52,9 @@ Supporting rules:
   still asserting something other than the issue's complaint, for example a side effect of the
   same patch. Traces and the stored pytest output allow spot checks, and the escalation rules in
   later phases should not treat a valid reproduction as proof of understanding.
+- A test can also be "valid" by inspecting the patch's side effects (for example asserting that a
+  source file changed). Writes are limited to `test_*.py` files and the fix patch is never left
+  inside a container, but a no-op-patch control run would close this fully and is future work.
 - It needs two sandboxes per issue, so it adds Docker time but no model cost.
 - It requires `fix_patch` to apply to the base snapshot; the miner produced it from the same
   commits, and any exception is recorded per issue.

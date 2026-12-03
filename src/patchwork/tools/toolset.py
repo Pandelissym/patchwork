@@ -320,11 +320,14 @@ class ToolSet:
 
     def _run_tests(self, path: str = "", keyword: str = "") -> str:
         cmd = [*self.sandbox.pytest_command, "-q", "--no-header", "-p", "no:cacheprovider"]
-        if path:
-            target, sep, node = path.partition("::")
-            cmd.append(normalize_path(target) + sep + node)
         if keyword:
             cmd += ["-k", keyword]
+        if path:
+            target, sep, node = path.partition("::")
+            rel = normalize_path(target)
+            if rel.startswith("-"):
+                raise ToolError("path must not start with '-'")
+            cmd += ["--", rel + sep + node]
         res = self.sandbox.exec(cmd, timeout=self._test_timeout)
         self.last_test_run = res
         header = (

@@ -204,3 +204,7 @@ def test_every_call_emits_a_tool_call_event(sandbox, tmp_path):
     assert events[0].args == {"path": "src/widgets/parser.py"}
     assert len(events[0].result) < 150  # truncated in the trace as well
     assert events[0].duration_ms is not None
+
+
+def test_run_tests_rejects_option_like_paths(toolset):
+    assert toolset.call("run_tests", {"path": "--rootdir=/"}).is_error

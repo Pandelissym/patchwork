@@ -9,6 +9,7 @@ sandbox user; nothing on the host is bind-mounted.
 from __future__ import annotations
 
 import io
+import math
 import subprocess
 import tarfile
 import time
@@ -28,7 +29,6 @@ from patchwork.sandbox.base import (
 )
 
 SANDBOX_UID = 1000
-PATCH_PATH = "/tmp/patchwork.diff"
 _TIMEOUT_EXIT_CODES = (124, 137)
 
 
@@ -96,10 +96,15 @@ class DockerSandbox:
         self.pytest_command = ["python", "-m", "pytest"]
         self.name = f"patchwork-{uuid.uuid4().hex[:12]}"
         self._alive = False
-        res = cli(self.run_args(image), timeout=120)
+        self._alive = True  # rm --force on a container that never started is harmless
+        try:
+            res = cli(self.run_args(image), timeout=120)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            self.destroy()
+            raise SandboxError(f"docker run failed: {exc}") from exc
         if res.returncode != 0:
+            self.destroy()
             raise SandboxError(f"docker run failed: {_text(res.stderr).strip()}")
-        self._alive = True
         try:
             self._load(snapshot)
         except BaseException:
@@ -155,14 +160,14 @@ class DockerSandbox:
             raise SandboxError(f"Could not copy the snapshot in: {_text(res.stderr).strip()}")
 
     def exec(self, cmd: Sequence[str], *, timeout: float = 120.0) -> ExecResult:
-        args = ["exec", self.name, "timeout", "-s", "KILL", str(int(timeout)), *cmd]
+        args = ["exec", self.name, "timeout", "-s", "KILL", str(max(1, math.ceil(timeout))), *cmd]
         start = time.monotonic()
         try:
             res = self._cli(args, timeout=timeout + 15)
         except subprocess.TimeoutExpired:
             return ExecResult(137, stderr="Command timed out", timed_out=True)
         elapsed = time.monotonic() - start
-        timed_out = res.returncode in _TIMEOUT_EXIT_CODES and elapsed >= int(timeout) - 1
+        timed_out = res.returncode in _TIMEOUT_EXIT_CODES and elapsed >= math.ceil(timeout) - 1
         return ExecResult(res.returncode, _text(res.stdout), _text(res.stderr), timed_out)
 
     def read_file(self, path: str) -> str:
@@ -191,17 +196,27 @@ class DockerSandbox:
         return _text(res.stdout).splitlines()
 
     def apply_patch(self, patch: str) -> None:
+        """Apply via stdin, so no copy of the (ground-truth) patch stays in the container."""
         body = patch if patch.endswith("\n") else patch + "\n"
         res = self._cli(
-            ["exec", "-i", self.name, "sh", "-c", f"cat > {PATCH_PATH}"],
+            [
+                "exec",
+                "-i",
+                self.name,
+                "timeout",
+                "-s",
+                "KILL",
+                "60",
+                "git",
+                "apply",
+                "--whitespace=nowarn",
+                "-",
+            ],
             input=body.encode("utf-8"),
-            timeout=60,
+            timeout=90,
         )
         if res.returncode != 0:
-            raise SandboxError(f"Cannot stage the patch: {_text(res.stderr).strip()}")
-        applied = self.exec(["git", "apply", "--whitespace=nowarn", PATCH_PATH], timeout=60)
-        if not applied.ok:
-            raise SandboxError(f"Patch did not apply: {applied.output.strip()}")
+            raise SandboxError(f"Patch did not apply: {_text(res.stderr + res.stdout).strip()}")
 
     def destroy(self) -> None:
         if self._alive:

@@ -23,6 +23,6 @@ def classify_pytest(res: ExecResult) -> TestOutcome:
 def run_pytest(
     sandbox: Sandbox, targets: list[str], *, timeout: float = 120.0
 ) -> tuple[TestOutcome, ExecResult]:
-    cmd = [*sandbox.pytest_command, "-q", "--no-header", "-p", "no:cacheprovider", *targets]
+    cmd = [*sandbox.pytest_command, "-q", "--no-header", "-p", "no:cacheprovider", "--", *targets]
     res = sandbox.exec(cmd, timeout=timeout)
     return classify_pytest(res), res
