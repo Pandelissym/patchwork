@@ -1,0 +1,25 @@
+name = "reproduce-first"
+question = "Does writing a failing test first raise the fix rate enough to justify its cost?"
+split = "test"
+repeats = 2
+
+[models]
+strong = "claude-sonnet-4-5"
+
+[budget]
+steps = 40
+usd = 2.0
+tokens = 2000000
+seconds = 900
+
+[[arm]]
+name = "reproduce-first"
+solver = "agent-fsm"
+mode = "reproduce-first"
+model = "strong"
+
+[[arm]]
+name = "fix-directly"
+solver = "agent-fsm"
+mode = "fix-directly"
+model = "strong"
