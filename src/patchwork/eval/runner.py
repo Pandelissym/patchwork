@@ -21,6 +21,7 @@ from patchwork.eval.metrics import hit_at_k, mean
 from patchwork.eval.repro_check import ReproCheck, check_reproduction
 from patchwork.eval.resolution import Resolution, evaluate_patch
 from patchwork.eval.solver import Reproducer, Resolver, RunContext, Solver, Task
+from patchwork.failures import FailureTag, count_categories, suggest_failure
 from patchwork.llm import Usage
 from patchwork.repo import RepoCache
 from patchwork.sandbox import SandboxProvider
@@ -34,6 +35,7 @@ class IssueResult(BaseModel):
     id: str
     repo: str
     split: str
+    created_at: datetime | None = None  # when the issue was opened (contamination breakdowns)
     gold_files: list[str]
     ranked_files: list[str] = []
     n_candidates: int | None = None  # files the solver ranked; recall@k is trivial if <= k
@@ -51,6 +53,7 @@ class IssueResult(BaseModel):
     tokens_out: int = 0
     cost_usd: float = 0.0
     duration_s: float = 0.0
+    failure: FailureTag | None = None  # a suggested category for a run that did not resolve
 
 
 def select_issues(
@@ -106,6 +109,7 @@ def run_issue(
         id=issue.id,
         repo=issue.repo,
         split=issue.split,
+        created_at=issue.created_at,
         gold_files=issue.src_files_changed,
     )
     task = Task.from_issue(issue)  # the solver only ever gets this, never the Issue
@@ -128,6 +132,7 @@ def run_issue(
             elif isinstance(solver, Reproducer):
                 _reproduce_and_check(issue, task, solver, repo_path, sandboxes, ctx, row)
     row.duration_s = round(time.perf_counter() - start, 3)
+    row.failure = suggest_failure(row)
     return row
 
 
@@ -299,6 +304,8 @@ def aggregate(rows: list[IssueResult]) -> dict[str, Any]:
             "tokens_in": sum(r.tokens_in for r in rows),
             "tokens_out": sum(r.tokens_out for r in rows),
         },
+        # Suggested by heuristics (ADR 0016); manual tags are applied by ``patchwork compare``.
+        "failures": count_categories([r.failure for r in rows]),
     }
 
 
@@ -531,7 +538,7 @@ def run_eval(
             **(extra_config or {}),
         },
         "metrics": aggregate(rows),
-        "issues": [r.model_dump() for r in rows],
+        "issues": [r.model_dump(mode="json") for r in rows],
     }
     (run_dir / "results.json").write_text(json.dumps(results, indent=2) + "\n")
     (run_dir / "summary.md").write_text(render_summary(results))
