@@ -222,3 +222,8 @@ __marimo__/
 # patchwork
 .cache/
 runs/
+.patchwork-app/
+dist/
+*.pem
+*.key
+.env.*

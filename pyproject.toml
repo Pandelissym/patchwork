@@ -3,6 +3,16 @@ name = "patchwork"
 version = "0.1.0"
 description = "An agent that fixes real bugs, or tells you why it couldn’t."
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+keywords = ["llm", "agents", "evaluation", "bug-fixing", "github"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Science/Research",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Software Development :: Quality Assurance",
+]
 authors = [
     { name = "Pandelis", email = "pandelissym@outlook.com" }
 ]
@@ -11,6 +21,12 @@ dependencies = [
     "httpx>=0.28.1",
     "pydantic>=2",
 ]
+
+[project.urls]
+Homepage = "https://github.com/Pandelissym/patchwork"
+Repository = "https://github.com/Pandelissym/patchwork"
+Issues = "https://github.com/Pandelissym/patchwork/issues"
+Documentation = "https://github.com/Pandelissym/patchwork/tree/main/docs"
 
 [project.scripts]
 patchwork = "patchwork.cli:main"

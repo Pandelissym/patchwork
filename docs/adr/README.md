@@ -18,6 +18,9 @@ decision changes the [project proposal](../project-description.md), the ADR take
 | [0011](0011-escalation-rules-and-precision.md) | Every run ends in a patch or an escalation; how escalation precision is measured | Accepted |
 | [0012](0012-orchestrator-variants.md) | Two orchestrators over shared tools: state machine and free-form loop | Accepted |
 | [0013](0013-resolution-evaluator.md) | A patch is resolved iff it passes the maintainers' tests without regressions | Accepted |
+| [0017](0017-demo-app-design-and-safety-allowlist.md) | Demo app: stdlib webhook service that only acts on an allowlisted fork | Accepted |
+| [0018](0018-github-client-and-app-authentication.md) | GitHub access is a narrow protocol; App JWT exchanged for a one-repo token | Accepted |
+| [0019](0019-write-up-and-limitations-honesty-policy.md) | The write-up reports only measured numbers and states its limits up front | Accepted |
 
 ## Adding one
 
