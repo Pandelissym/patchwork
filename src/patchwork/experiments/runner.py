@@ -91,6 +91,44 @@ def _manifest(
     }
 
 
+def _arm_record(manifest: dict[str, Any], name: str) -> dict[str, Any] | None:
+    return next((a for a in manifest.get("arms", []) if a["name"] == name), None)
+
+
+def _check_reuse(exp: Experiment, arm: Arm, out_root: Path, manifest: dict[str, Any]) -> None:
+    """Reusing another experiment's runs is only sound if nothing differs but the label."""
+    source_name, source_arm = (arm.reuse or "").split("/")
+    source = _read_json(out_root / source_name / "experiment.json")
+    if source is None:
+        raise ExperimentError(
+            f"Arm {arm.name!r} reuses {arm.reuse}, which has not been run yet; "
+            f"run `patchwork experiment experiments/{source_name}.toml` first."
+        )
+    theirs = _arm_record(source, source_arm)
+    if theirs is None:
+        raise ExperimentError(f"{source_name} has no arm {source_arm!r} to reuse.")
+    ours = _arm_record(manifest, arm.name) or {}
+    ignore = {"name", "reuse"}
+    differs = [k for k in ours if k not in ignore and ours[k] != theirs.get(k)]
+
+    def concrete(record: dict[str, Any], models: dict[str, str]) -> list[str | None]:
+        return [
+            models.get(m, m) if m else None for m in (record["model"], record["reproduce_model"])
+        ]
+
+    if concrete(ours, manifest["models"]) != concrete(theirs, source.get("models", {})):
+        differs.append("resolved models")
+    if differs:
+        raise ExperimentError(
+            f"Arm {arm.name!r} cannot reuse {arm.reuse}: settings differ ({', '.join(differs)})."
+        )
+    for key in ("issues", "split", "created_after"):
+        if source.get(key) != manifest[key]:
+            raise ExperimentError(
+                f"Arm {arm.name!r} cannot reuse {arm.reuse}: it ran on different {key}."
+            )
+
+
 def run_experiment(
     exp: Experiment,
     issues: list[Issue],
@@ -134,6 +172,9 @@ def run_experiment(
         )
     _write_json(out_dir / "experiment.json", manifest | {"repeats": repeats})
 
+    for arm in exp.arms:
+        if arm.reuse:
+            _check_reuse(exp, arm, out_root, manifest)
     meter = MeteredLLM(base_llm)
     prior = read_spend(out_dir)
     result = ExperimentRun(out_dir, plan(exp, len(selected), repeats), spent_usd=prior)
@@ -143,6 +184,8 @@ def run_experiment(
 
     for rep in range(repeats):
         for arm in exp.arms:
+            if arm.reuse:
+                continue
             run_id = f"{arm.name}-{rep}"
             existing = _read_json(out_dir / run_id / "results.json")
             if existing and existing.get("complete"):

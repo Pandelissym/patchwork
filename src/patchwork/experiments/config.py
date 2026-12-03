@@ -36,12 +36,22 @@ class Arm(BaseModel):
     reproduce_model: str | None = None  # agent-fsm only: another model for the reproduce stage
     repro_attempts: int = 3
     budget: Budget | None = None  # overrides the experiment's
+    # "<experiment>/<arm>": do not run this arm; reuse that finished arm's runs. Only valid when
+    # both arms have the same settings and ran on the same issues (checked before any spending).
+    reuse: str | None = None
 
     @field_validator("name")
     @classmethod
     def _safe_name(cls, v: str) -> str:
         if not NAME.fullmatch(v):
             raise ValueError("an arm name is lowercase letters, digits, '-' or '_'")
+        return v
+
+    @field_validator("reuse")
+    @classmethod
+    def _reuse_shape(cls, v: str | None) -> str | None:
+        if v is not None and len(v.split("/")) != 2:
+            raise ValueError("reuse is '<experiment>/<arm>'")
         return v
 
     @model_validator(mode="after")
@@ -91,7 +101,7 @@ class Experiment(BaseModel):
         return self.models.get(model, model)
 
     def concrete_models(self) -> set[str]:
-        used = {m for a in self.arms for m in (a.model, a.reproduce_model) if m}
+        used = {m for a in self.arms if not a.reuse for m in (a.model, a.reproduce_model) if m}
         return {self.resolve(m) for m in used}
 
 
@@ -126,6 +136,7 @@ class Plan:
 
 def plan(exp: Experiment, n_issues: int, repeats: int) -> Plan:
     caps = {a.name: exp.arm_budget(a).usd for a in exp.arms}
+    caps = {a.name: cap for a, cap in zip(exp.arms, caps.values(), strict=True) if not a.reuse}
     return Plan(n_issues, repeats, caps, n_issues * repeats * sum(caps.values()))
 
 

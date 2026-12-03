@@ -190,3 +190,53 @@ def test_cached_responses_are_not_rebilled_when_an_issue_reruns(real_issue, exp,
     assert (
         again.ran == ["repro-0"] and fresh.requests == [] and again.spent_usd == pytest.approx(0.04)
     )
+
+
+def _variant(exp, name, arms):
+    return type(exp)(**{**exp.model_dump(), "name": name, "arms": arms})
+
+
+def test_an_identical_arm_can_reuse_another_experiments_runs(real_issue, exp, env, tmp_path):
+    issues = [real_issue(1)]
+    repro = exp.arms[0].model_dump()
+    first = _variant(exp, "first", [repro])
+    second = _variant(
+        exp,
+        "second",
+        [
+            {**repro, "name": "same", "reuse": "first/repro"},
+            exp.arms[1].model_dump(),
+        ],
+    )
+    with pytest.raises(ExperimentError, match="has not been run yet"):
+        go(second, issues, env, tmp_path, [], repeats=1)
+    go(first, issues, env, tmp_path, REPRO, repeats=1)
+    result = go(second, issues, env, tmp_path, DIRECT, repeats=1)
+    assert result.ran == ["direct-0"] and result.plan.arms == {"direct": 0.1}
+    report = build_report(tmp_path / "out" / "second")
+    assert "| same | 1 |" in report and "| direct | 1 |" in report
+
+
+def test_reuse_is_refused_when_settings_or_issues_differ(real_issue, exp, env, tmp_path):
+    issues = [real_issue(1)]
+    repro = exp.arms[0].model_dump()
+    go(_variant(exp, "first", [repro]), issues, env, tmp_path, REPRO, repeats=1)
+    changed = _variant(
+        exp,
+        "c1",
+        [
+            {
+                **repro,
+                "name": "x",
+                "reuse": "first/repro",
+                "mode": "fix-directly",
+                "reproduce_model": None,
+            }
+        ],
+    )
+    with pytest.raises(ExperimentError, match="settings differ"):
+        go(changed, issues, env, tmp_path, [], repeats=1)
+    other_issues = [real_issue(1), real_issue(2, body="different")]
+    same = _variant(exp, "c2", [{**repro, "name": "x", "reuse": "first/repro"}])
+    with pytest.raises(ExperimentError, match="different issues"):
+        go(same, other_issues, env, tmp_path, [], repeats=1)

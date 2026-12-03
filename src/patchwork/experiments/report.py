@@ -39,7 +39,27 @@ def load_runs(exp_dir: Path) -> tuple[dict[str, Any], dict[str, list[RunData]]]:
     manifest_path = exp_dir / "experiment.json"
     if manifest_path.exists():
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    by_arm = _scan(exp_dir)
+    for arm in manifest.get("arms", []):
+        if arm.get("reuse"):  # borrowed runs, shown under this experiment's own arm name
+            source_name, source_arm = arm["reuse"].split("/")
+            borrowed = _scan(exp_dir.parent / source_name).get(source_arm, [])
+            if not borrowed:
+                raise ExperimentError(f"Arm {arm['name']!r} reuses {arm['reuse']}: no runs found.")
+            by_arm[arm["name"]] = [
+                RunData(arm["name"], r.rep, r.path, r.results, r.rows) for r in borrowed
+            ]
+    if not by_arm:
+        raise ExperimentError(f"No finished run directories in {exp_dir}.")
+    order = [a["name"] for a in manifest.get("arms", []) if a["name"] in by_arm]
+    order += sorted(set(by_arm) - set(order))
+    return manifest, {arm: sorted(by_arm[arm], key=lambda r: r.rep) for arm in order}
+
+
+def _scan(exp_dir: Path) -> dict[str, list[RunData]]:
     by_arm: dict[str, list[RunData]] = defaultdict(list)
+    if not exp_dir.is_dir():
+        return by_arm
     for child in sorted(exp_dir.iterdir()):
         m = RUN_DIR.fullmatch(child.name)
         if not (m and (child / "results.json").is_file()):
@@ -50,11 +70,7 @@ def load_runs(exp_dir: Path) -> tuple[dict[str, Any], dict[str, list[RunData]]]:
         except (OSError, ValueError, KeyError) as exc:
             raise ExperimentError(f"{child / 'results.json'} is unreadable: {exc}") from exc
         by_arm[m["arm"]].append(RunData(m["arm"], int(m["rep"]), child, results, rows))
-    if not by_arm:
-        raise ExperimentError(f"No finished run directories in {exp_dir}.")
-    order = [a["name"] for a in manifest.get("arms", []) if a["name"] in by_arm]
-    order += sorted(set(by_arm) - set(order))
-    return manifest, {arm: sorted(by_arm[arm], key=lambda r: r.rep) for arm in order}
+    return by_arm
 
 
 def _spread(values: list[float | None], fmt: str, unit: str = "") -> str:
