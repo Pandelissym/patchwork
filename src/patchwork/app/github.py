@@ -9,7 +9,9 @@ from __future__ import annotations
 
 import base64
 import json
+import os
 import re
+import shutil
 import subprocess
 import tempfile
 import time
@@ -69,13 +71,18 @@ class GitHubClient(Protocol):
 
 
 def check_repo(repo: str) -> str:
-    if not _REPO.match(repo):
+    if not _REPO.match(repo) or any(p in (".", "..") for p in repo.split("/")):
         raise GitHubError(f"invalid repository name: {repo!r}")
     return repo
 
 
 def check_branch(branch: str) -> str:
-    if not _BRANCH.match(branch) or ".." in branch or branch.endswith((".lock", "/", ".")):
+    if (
+        not _BRANCH.match(branch)
+        or any(p in ("", ".", "..") for p in branch.split("/"))
+        or ".." in branch
+        or branch.endswith((".lock", "."))
+    ):
         raise GitHubError(f"invalid branch name: {branch!r}")
     return branch
 
@@ -222,7 +229,7 @@ class InstallationToken:
         )
         data = _json(resp, "installation token")
         self._token = str(data["token"])
-        # GitHub tokens last an hour; the response carries the exact expiry as ISO 8601.
+        # GitHub tokens last an hour; refresh a little early rather than parse the expiry.
         self._expires = self._clock() + 3300
         return self._token
 
@@ -352,7 +359,6 @@ def installation_client(
 
 MAX_FILES = 50
 MAX_FILE_BYTES = 500_000
-_DIFF_PATH = re.compile(r"^diff --git a/(.+) b/(.+)$", re.MULTILINE)
 
 
 class PatchRejected(ValueError):
@@ -373,33 +379,49 @@ def safe_path(path: str) -> str:
     return path
 
 
+def _walk(root: Path) -> dict[str, tuple[str, bytes]]:
+    """Every file or symlink under ``root`` as ``{relpath: (kind, content-or-target)}``."""
+    found: dict[str, tuple[str, bytes]] = {}
+    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+        base = Path(dirpath)
+        for name in [*dirnames, *filenames]:
+            p = base / name
+            rel = p.relative_to(root).as_posix()
+            if p.is_symlink():
+                found[rel] = ("link", os.readlink(p).encode())
+            elif p.is_file():
+                data = p.read_bytes()
+                found[rel] = ("exec" if os.access(p, os.X_OK) else "file", data)
+    return found
+
+
+def _no_symlink_in_chain(root: Path, rel: str) -> None:
+    cur = root
+    for part in rel.split("/"):
+        cur = cur / part
+        if cur.is_symlink():
+            raise PatchRejected(f"{rel} passes through a symlink")
+
+
 def patch_to_files(
     snapshot: Path, diff: str, extra: Mapping[str, str] | None = None
 ) -> dict[str, str | None]:
-    """Apply ``diff`` to a scratch copy of ``snapshot`` and return the resulting file contents.
+    """Apply ``diff`` to a scratch copy of ``snapshot`` and return what changed.
 
-    Paths under ``.git`` or ``.github`` (workflows would run with the repo's secrets) are
-    refused, as are absolute or parent-relative paths, symlinks, binary and oversize files.
+    The changed set comes from comparing the trees afterwards, not from parsing diff headers, so
+    quoting, renames and odd names cannot hide a file from the checks. Paths under ``.git`` or
+    ``.github`` (workflows would run with the repository's secrets), absolute or parent-relative
+    paths, symlinks (also as a parent directory), executable files (their mode would be lost),
+    binary and oversize files are refused.
     """
-    import shutil
-
-    paths: list[str] = []
-    for old, new in _DIFF_PATH.findall(diff):
-        for p in (old, new):
-            if p not in paths:
-                paths.append(safe_path(p))
     for p in extra or {}:
-        if p not in paths:
-            paths.append(safe_path(p))
-    if not paths:
-        raise PatchRejected("the patch changes no files")
-    if len(paths) > MAX_FILES:
-        raise PatchRejected(f"the patch touches {len(paths)} files (limit {MAX_FILES})")
+        safe_path(p)
     if "GIT binary patch" in diff or "Binary files" in diff:
         raise PatchRejected("binary changes are not supported")
     with tempfile.TemporaryDirectory(prefix="patchwork-apply-") as tmp:
         work = Path(tmp) / "tree"
         shutil.copytree(snapshot, work, symlinks=True)
+        before = _walk(work)
         if diff.strip():
             applied = subprocess.run(
                 ["git", "apply", "--whitespace=nowarn", "-"],
@@ -410,21 +432,32 @@ def patch_to_files(
             if applied.returncode != 0:
                 raise PatchRejected("the patch does not apply to the snapshot")
         for rel, content in (extra or {}).items():
+            _no_symlink_in_chain(work, rel)
             target = work / rel
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(content, encoding="utf-8")
+        after = _walk(work)
+        changed = sorted(p for p in before.keys() | after.keys() if before.get(p) != after.get(p))
+        if not changed:
+            raise PatchRejected("the patch changes no files")
+        if len(changed) > MAX_FILES:
+            raise PatchRejected(f"the patch touches {len(changed)} files (limit {MAX_FILES})")
         files: dict[str, str | None] = {}
-        for rel in paths:
-            target = work / rel
-            if target.is_symlink():
+        for rel in changed:
+            safe_path(rel)
+            kinds = {before.get(rel, ("", b""))[0], after.get(rel, ("", b""))[0]}
+            if "link" in kinds:
                 raise PatchRejected(f"{rel} is a symlink")
-            if not target.exists():
+            if "exec" in kinds:
+                raise PatchRejected(f"{rel} is executable; its mode would not be preserved")
+            if rel not in after:
                 files[rel] = None
                 continue
-            if target.stat().st_size > MAX_FILE_BYTES:
+            data = after[rel][1]
+            if len(data) > MAX_FILE_BYTES:
                 raise PatchRejected(f"{rel} is larger than {MAX_FILE_BYTES} bytes")
             try:
-                files[rel] = target.read_text(encoding="utf-8")
+                files[rel] = data.decode("utf-8")
             except UnicodeDecodeError as exc:
                 raise PatchRejected(f"{rel} is not UTF-8 text") from exc
         return files

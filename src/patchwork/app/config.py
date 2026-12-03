@@ -41,7 +41,7 @@ class AppConfig:
         if not self.allowed_repos:
             raise ConfigError("PATCHWORK_ALLOWED_REPOS must list the demo fork(s)")
         for repo in self.allowed_repos:
-            if not REPO_RE.match(repo):
+            if not REPO_RE.match(repo) or any(p in (".", "..") for p in repo.split("/")):
                 raise ConfigError(f"not an owner/name repository: {repo!r}")
             if repo != repo.lower():
                 raise ConfigError(f"allowlist entries must be lower-case: {repo!r}")
@@ -51,6 +51,10 @@ class AppConfig:
             raise ConfigError("PATCHWORK_WEBHOOK_SECRET must be at least 16 characters")
         if self.private_key_path is None or not self.app_id:
             raise ConfigError("PATCHWORK_APP_ID and PATCHWORK_PRIVATE_KEY_PATH are required")
+        if not self.dry_run and not self.allowed_senders:
+            raise ConfigError(
+                "live mode needs PATCHWORK_ALLOWED_SENDERS (who may trigger paid runs)"
+            )
 
     @classmethod
     def from_env(cls, env: Mapping[str, str]) -> AppConfig:
@@ -76,3 +80,16 @@ class AppConfig:
             host=env.get("PATCHWORK_HOST", "127.0.0.1"),
             port=port,
         )
+
+
+def allowlist_from_env(env: Mapping[str, str]) -> frozenset[str]:
+    """Just the repository allowlist, for commands that do not serve webhooks."""
+    repos = frozenset(
+        p.strip().lower() for p in env.get("PATCHWORK_ALLOWED_REPOS", "").split(",") if p.strip()
+    )
+    if not repos:
+        raise ConfigError("PATCHWORK_ALLOWED_REPOS must list the demo fork(s)")
+    for repo in repos:
+        if not REPO_RE.match(repo) or any(p in (".", "..") for p in repo.split("/")):
+            raise ConfigError(f"not an owner/name repository: {repo!r}")
+    return repos

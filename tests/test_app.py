@@ -46,6 +46,7 @@ def make_config(tmp_path: Path, **kw) -> AppConfig:
         "allowed_repos": frozenset({FORK}),
         "webhook_secret": SECRET,
         "app_id": "1",
+        "allowed_senders": frozenset({"maintainer"}),
         "private_key_path": tmp_path / "key.pem",
         "state_dir": tmp_path / "state",
     }
@@ -191,7 +192,10 @@ def test_config_defaults_to_dry_run():
     }
     cfg = AppConfig.from_env(env)
     assert cfg.dry_run and cfg.allowed_repos == {"me/widgets", "me/other"}
-    assert not AppConfig.from_env(env | {"PATCHWORK_DRY_RUN": "0"}).dry_run
+    with pytest.raises(ConfigError, match="SENDERS"):
+        AppConfig.from_env(env | {"PATCHWORK_DRY_RUN": "0"})
+    live = env | {"PATCHWORK_DRY_RUN": "0", "PATCHWORK_ALLOWED_SENDERS": "me"}
+    assert not AppConfig.from_env(live).dry_run
     assert AppConfig.from_env(env | {"PATCHWORK_DRY_RUN": "false"}).dry_run
 
 
@@ -220,9 +224,7 @@ def test_opened_with_trigger_label_runs(tmp_path, snapshot):
 
 
 def test_sender_allowlist(tmp_path, snapshot):
-    service, _, runner = build(
-        tmp_path, snapshot, patch_outcome(), allowed_senders=frozenset({"me"})
-    )
+    service, _, runner = build(tmp_path, snapshot, patch_outcome())
     body = payload(sender="stranger")
     assert service.handle_webhook(headers(body), body).status == 403
     assert runner.tasks == []
@@ -290,9 +292,9 @@ def test_patch_becomes_a_draft_pr_and_never_a_merge(tmp_path, snapshot):
     commit = gh.named("commit_files")[0]
     assert commit["files"]["src/widgets/parser.py"].endswith("raw.split('=', 1)\n")
     assert commit["files"]["tests/test_x.py"] == "x = 1\n"
-    assert commit["branch"] == "patchwork/issue-7" and commit["base_sha"] == SHA * 0 + "a" * 40
+    assert commit["branch"] == "patchwork/issue-7" and commit["base_sha"] == "a" * 40
     pr = gh.named("open_draft_pr")[0]
-    assert "Refs" not in pr["body"] or "Fixes" not in pr["body"]
+    assert "Fixes" not in pr["body"] and "Closes" not in pr["body"]
     assert "does not close" in pr["body"] and pr["base"] == "main"
     assert not hasattr(gh, "merge") and not hasattr(FakeGitHub, "merge_pull_request")
 
@@ -549,3 +551,97 @@ def test_openssl_signature_verifies(tmp_path):
     assert ok.returncode == 0
     with pytest.raises(GitHubError):
         openssl_rs256(tmp_path / "missing.pem", b"m")
+
+
+# --- patch application hardening ----------------------------------------------------------
+
+
+def test_symlinked_parent_dir_cannot_be_written_through(tmp_path, snapshot):
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (snapshot / "lnk").symlink_to(outside, target_is_directory=True)
+    with pytest.raises(PatchRejected):
+        patch_to_files(snapshot, DIFF, {"lnk/x.py": "evil = 1\n"})
+    assert list(outside.iterdir()) == []
+
+
+def test_changes_to_symlinks_and_executables_are_refused(tmp_path, snapshot):
+    (snapshot / "run.sh").write_text("#!/bin/sh\n")
+    (snapshot / "run.sh").chmod(0o755)
+    diff = (
+        "diff --git a/run.sh b/run.sh\n--- a/run.sh\n+++ b/run.sh\n@@ -1 +1,2 @@\n"
+        " #!/bin/sh\n+echo hi\n"
+    )
+    with pytest.raises(PatchRejected, match="executable"):
+        patch_to_files(snapshot, diff)
+    link = (
+        "diff --git a/l b/l\nnew file mode 120000\n--- /dev/null\n+++ b/l\n@@ -0,0 +1 @@\n"
+        "+/etc/passwd\n\\ No newline at end of file\n"
+    )
+    with pytest.raises(PatchRejected, match="symlink"):
+        patch_to_files(snapshot, link)
+
+
+def test_changed_files_come_from_the_tree_not_the_headers(snapshot):
+    old = "diff --git a/src/widgets/parser.py b/src/widgets/parser.py"
+    quoted = DIFF.replace(old, 'diff --git "a/src/widgets/parser.py" "b/src/widgets/parser.py"')
+    assert set(patch_to_files(snapshot, quoted)) == {"src/widgets/parser.py"}
+    rename = (
+        "diff --git a/src/widgets/parser.py b/.github/x.py\nsimilarity index 100%\n"
+        "rename from src/widgets/parser.py\nrename to .github/x.py\n"
+    )
+    with pytest.raises(PatchRejected):
+        patch_to_files(snapshot, rename)
+
+
+def test_backticks_in_test_paths_cannot_break_the_code_span():
+    out = patch_outcome(tests={"tests/a`b.py": "x"})
+    _, body = render_pr(out, issue_number=1, title="t")
+    assert "`tests/ab.py`" in body
+
+
+# --- the http front -----------------------------------------------------------------------
+
+
+def test_http_front_end_to_end(tmp_path, snapshot):
+    import threading
+    import urllib.error
+    import urllib.request
+    from http.server import ThreadingHTTPServer
+
+    from patchwork.app.server import make_handler
+
+    service, gh, runner = build(tmp_path, snapshot, escalation_outcome())
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(service))
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{httpd.server_address[1]}"
+    try:
+        assert urllib.request.urlopen(base + "/healthz").status == 200
+        body = payload()
+        req = urllib.request.Request(base + "/webhook", data=body, headers=headers(body))
+        assert urllib.request.urlopen(req).status == 202
+        bad = urllib.request.Request(
+            base + "/webhook", data=body, headers={"X-GitHub-Event": "issues"}
+        )
+        with pytest.raises(urllib.error.HTTPError) as exc:
+            urllib.request.urlopen(bad)
+        assert exc.value.code == 401
+        with pytest.raises(urllib.error.HTTPError) as exc:
+            urllib.request.urlopen(base + "/other")
+        assert exc.value.code == 404
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+    assert len(runner.tasks) == 1 and len(gh.named("comment")) == 1
+
+
+def test_submit_failure_releases_the_queue_slot(tmp_path, snapshot):
+    service, _, _ = build(tmp_path, snapshot, patch_outcome())
+
+    def boom(fn):
+        raise RuntimeError("pool closed")
+
+    service.submit = boom
+    body = payload()
+    assert service.handle_webhook(headers(body), body).status == 503
+    assert service._queued == 0

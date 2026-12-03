@@ -15,14 +15,15 @@ def cmd_serve(args: argparse.Namespace) -> int:
     try:
         config = AppConfig.from_env(os.environ)
         serve(config)
-    except (ConfigError, RuntimeError, ValueError) as exc:
+    except (ConfigError, RuntimeError, ValueError, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
     return 0
 
 
 def cmd_replay_issue(args: argparse.Namespace) -> int:
-    from patchwork.app.config import AppConfig, ConfigError
+    from patchwork.app.config import ConfigError, allowlist_from_env
+    from patchwork.app.github import GitHubError
     from patchwork.app.replay import HttpxReplayWriter, apply_replay, plan_replay
     from patchwork.dataset import load_issues
 
@@ -31,14 +32,13 @@ def cmd_replay_issue(args: argparse.Namespace) -> int:
         print(f"error: no issue {args.issue!r} in {args.data / 'issues'}", file=sys.stderr)
         return 2
     try:
-        config = AppConfig.from_env(os.environ)
         plan = plan_replay(
             issues[args.issue],
             args.fork,
-            allowed=config.allowed_repos,
-            trigger_label=config.trigger_label,
+            allowed=allowlist_from_env(os.environ),
+            trigger_label=os.environ.get("PATCHWORK_TRIGGER_LABEL", "patchwork"),
         )
-    except (ConfigError, ValueError) as exc:
+    except (ConfigError, ValueError, GitHubError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
     print(plan.describe())
@@ -50,7 +50,13 @@ def cmd_replay_issue(args: argparse.Namespace) -> int:
         print("error: set PATCHWORK_REPLAY_TOKEN to a token that can write to the fork",
               file=sys.stderr)  # fmt: skip
         return 2
-    print("\nCreated:", apply_replay(plan, HttpxReplayWriter(token)))
+    try:
+        url = apply_replay(plan, HttpxReplayWriter(token))
+    except GitHubError as exc:
+        print(f"error: {exc} (if the branch exists already, delete it on the fork first)",
+              file=sys.stderr)  # fmt: skip
+        return 2
+    print("\nCreated:", url)
     return 0
 
 

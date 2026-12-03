@@ -62,9 +62,6 @@ def test_apply_creates_branch_before_labelled_issue(issue):
 def test_cli_replay_is_a_dry_run_by_default(issue, tmp_path, monkeypatch, capsys):
     write_issues(tmp_path / "data" / "issues" / "x.jsonl", [issue])
     monkeypatch.setenv("PATCHWORK_ALLOWED_REPOS", "me/click")
-    monkeypatch.setenv("PATCHWORK_WEBHOOK_SECRET", "x" * 20)
-    monkeypatch.setenv("PATCHWORK_APP_ID", "1")
-    monkeypatch.setenv("PATCHWORK_PRIVATE_KEY_PATH", "/nonexistent")
     monkeypatch.delenv("PATCHWORK_REPLAY_TOKEN", raising=False)
     rc = main(["--data", str(tmp_path / "data"), "replay-issue", issue.id, "--fork", "me/click"])
     assert rc == 0 and "Dry run" in capsys.readouterr().out
@@ -92,3 +89,11 @@ def test_export_dataset(issue, tmp_path):
     assert set(task) == {"id", "repo", "number", "title", "body", "base_commit", "split"}
     assert "SECRET FIX" in (out / "issues.jsonl").read_text()
     assert "SECRET" not in (out / "tasks.jsonl").read_text()
+
+
+def test_cli_replay_bad_base_commit_is_an_error_not_a_traceback(issue, tmp_path, monkeypatch):
+    bad = issue.model_copy(update={"base_commit": "nothex"})
+    write_issues(tmp_path / "data" / "issues" / "x.jsonl", [bad])
+    monkeypatch.setenv("PATCHWORK_ALLOWED_REPOS", "me/click")
+    rc = main(["--data", str(tmp_path / "data"), "replay-issue", bad.id, "--fork", "me/click"])
+    assert rc == 2

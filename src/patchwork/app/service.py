@@ -80,6 +80,11 @@ class Service:
         self._queued = 0
         self._lock = Lock()
 
+    def shutdown(self) -> None:
+        shut = getattr(self.submit, "__self__", None)
+        if hasattr(shut, "shutdown"):
+            shut.shutdown(wait=False, cancel_futures=True)
+
     # --- request path (fast; GitHub gives a webhook about ten seconds) ---------------------
 
     def handle_webhook(self, headers: Mapping[str, str], body: bytes) -> Reply:
@@ -108,7 +113,13 @@ class Service:
             if not self.store.claim_issue(job.repo, job.number):
                 return Reply(200, "issue already handled")
             self._queued += 1
-        self.submit(lambda: self._guarded(job))
+        try:
+            self.submit(lambda: self._guarded(job))
+        except Exception as exc:  # e.g. the worker pool was shut down
+            with self._lock:
+                self._queued -= 1
+            self.store.finish_issue(job.repo, job.number, status="error", error=type(exc).__name__)
+            return Reply(503, "could not queue the job")
         return Reply(202, "accepted")
 
     def _to_job(self, payload: dict[str, Any], delivery: str) -> Job | Reply:
@@ -170,7 +181,7 @@ class Service:
         try:
             outcome = self.runner.run(task, snapshot, sha, run_dir, job.delivery or task.id)
         except Exception as exc:  # defence in depth: the orchestrators already catch
-            outcome = _error_outcome(type(exc).__name__)
+            outcome = _error_outcome(f"The run raised {type(exc).__name__}.")
         outcome = self._publish(client, job, outcome, snapshot, ref, sha)
         self.store.finish_issue(job.repo, job.number, status=outcome.kind, base_sha=sha)
         return outcome.kind
@@ -179,11 +190,12 @@ class Service:
         self, client: GitHubClient, job: Job, outcome: Outcome, snapshot: Path, ref: str, sha: str
     ) -> Outcome:
         if outcome.kind == "patch":
-            assert outcome.patch is not None
+            if outcome.patch is None:
+                raise ValueError("patch outcome without a patch")
             try:
                 files = patch_to_files(snapshot, outcome.patch.diff, outcome.patch.test_files)
             except PatchRejected as exc:
-                outcome = _error_outcome(f"the patch was refused by the safety policy: {exc}")
+                outcome = _error_outcome(f"The patch was refused by the safety policy: {exc}.")
             else:
                 title, body = render_pr(outcome, issue_number=job.number, title=job.title)
                 branch = branch_name(job.number)
@@ -200,7 +212,8 @@ class Service:
                     )
                     client.open_draft_pr(job.repo, title=title, body=body, head=branch, base=ref)
                 return outcome
-        assert outcome.escalation is not None
+        if outcome.escalation is None:
+            raise ValueError("escalation outcome without an escalation")
         text = render_escalation(outcome.escalation)
         if self.config.dry_run:
             self._dump(job, "comment", {"issue": job.number}, text)

@@ -11,7 +11,7 @@ is cut at ``base_commit``, so the fork holds the code as it was before the fix.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Any, Protocol
 
 import httpx
 
@@ -57,10 +57,9 @@ def plan_replay(
     if fork not in allowed:
         raise ValueError(f"{fork} is not in PATCHWORK_ALLOWED_REPOS")
     branch = f"demo/{issue.repo.split('/')[1]}-{issue.number}"
-    upstream = f"https://github.com/{issue.repo}/issues/{issue.number}"
     body = (
         sanitize_text(issue.body, 8000)
-        + f"\n\n---\n_Replayed from {upstream} for a demo. Base code: branch `{branch}`._"
+        + f"\n\n---\n_Replayed from the dataset for a demo. Base code: branch `{branch}`._"
     )
     return ReplayPlan(
         fork=fork,
@@ -88,11 +87,16 @@ class HttpxReplayWriter:
             "User-Agent": "patchwork-demo",
         }
 
-    def _post(self, path: str, payload: dict) -> dict:
-        resp = self._http.post(path, headers=self._headers, json=payload)
+    def _post(self, path: str, payload: dict[str, Any]) -> dict[str, Any]:
+        what = f"POST {path.split('/')[-1]}"
+        try:
+            resp = self._http.post(path, headers=self._headers, json=payload)
+            data = resp.json() if resp.status_code < 300 else {}
+        except (httpx.HTTPError, ValueError) as exc:
+            raise GitHubError(f"{what}: {type(exc).__name__}") from exc
         if resp.status_code >= 300:
-            raise GitHubError(f"POST {path.split('/')[-1]}: HTTP {resp.status_code}")
-        return resp.json()
+            raise GitHubError(f"{what}: HTTP {resp.status_code}")
+        return data
 
     def create_branch(self, repo: str, branch: str, sha: str) -> None:
         self._post(

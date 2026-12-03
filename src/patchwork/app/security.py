@@ -7,7 +7,7 @@ import hmac
 import re
 
 ZWSP = chr(0x200B)  # zero-width space
-_CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f‪-‮⁦-⁩]")
+_CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f‪-‮⁦-⁩‎‏؜]")
 _MENTION = re.compile(r"(?<!\w)@(?=[A-Za-z0-9])")
 _REF = re.compile(r"(?<!&)#(?=\d)")
 _HTML_COMMENT = re.compile(r"<!--.*?(?:-->|$)", re.DOTALL)
@@ -30,7 +30,8 @@ def sanitize_text(text: str, limit: int = 2000) -> str:
     images and raw tags are dropped; control and bidi characters are removed; length is capped.
     """
     text = _CONTROL.sub("", text.replace("\r\n", "\n").replace("\r", "\n"))
-    text = _HTML_COMMENT.sub("", text)
+    while (stripped := _HTML_COMMENT.sub("", text)) != text:  # nested tricks need several passes
+        text = stripped
     text = _IMAGE.sub("[image removed]", text)
     text = _RAW_TAG.sub("[html removed]", text)
     text = _MENTION.sub("@" + ZWSP, text)

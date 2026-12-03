@@ -29,7 +29,7 @@ class DeliveryStore:
 
     def claim_delivery(self, delivery_id: str) -> bool:
         """True the first time a ``X-GitHub-Delivery`` id is seen. Malformed ids are refused."""
-        if not _DELIVERY.match(delivery_id):
+        if not _DELIVERY.fullmatch(delivery_id):
             return False
         return self._claim(self.root / "deliveries" / delivery_id)
 

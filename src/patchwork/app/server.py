@@ -20,6 +20,7 @@ log = logging.getLogger("patchwork.app")
 
 def make_handler(service: Service) -> type[BaseHTTPRequestHandler]:
     class Handler(BaseHTTPRequestHandler):
+        timeout = 10  # seconds per socket read: a slow client cannot hold a thread forever
         server_version = "patchwork"
         sys_version = ""
 
@@ -45,8 +46,13 @@ def make_handler(service: Service) -> type[BaseHTTPRequestHandler]:
                 return self._send(Reply(411, "Content-Length required"))
             if length > service.config.max_body_bytes:
                 return self._send(Reply(413, "payload too large"))
-            body = self.rfile.read(length)
-            self._send(service.handle_webhook(dict(self.headers.items()), body))
+            try:
+                body = self.rfile.read(length)
+                reply = service.handle_webhook(dict(self.headers.items()), body)
+            except Exception as exc:  # TimeoutError, OSError from the store, ...
+                log.error("webhook failed: %s", type(exc).__name__)
+                reply = Reply(500, "internal error")
+            self._send(reply)
 
         def log_message(self, format: str, *args: object) -> None:
             log.info("%s %s", self.command, self.path)  # no headers, no body
@@ -62,6 +68,8 @@ def build_service(config: AppConfig) -> Service:
     if config.private_key_path is None:
         raise RuntimeError("PATCHWORK_PRIVATE_KEY_PATH is required (even dry-run reads refs)")
     key, app_id = config.private_key_path, config.app_id
+    if not key.is_file():
+        raise RuntimeError(f"private key file not found: {key}")
     if os.name == "posix" and key.stat().st_mode & 0o077:
         raise RuntimeError(f"{key} is readable by other users; chmod 600 it")
     cache = RepoCache(config.state_dir / "cache")
@@ -89,3 +97,4 @@ def serve(config: AppConfig) -> None:
         pass
     finally:
         httpd.server_close()
+        service.shutdown()
