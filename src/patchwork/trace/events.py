@@ -32,6 +32,7 @@ class TraceEvent(BaseModel):
     tool: str | None = None
     args: dict[str, Any] | None = None
     result: Any = None
+    is_error: bool | None = None  # tool_call: the tool returned an error to the model
 
     tokens_in: int | None = None
     tokens_out: int | None = None
