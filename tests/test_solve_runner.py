@@ -159,3 +159,53 @@ def test_large_partial_patches_are_kept_whole():
 
     big = "+x\n" * 20_000
     assert Journal().evidence(partial_patch=big, cost={}).partial_patch == big
+
+
+def test_resume_skips_finished_issues_and_spending_stop_is_recorded(real_issue, env):
+    cache, provider, runs = env
+    issues = [real_issue(1), real_issue(2)]
+    llm = FakeLLM(HAPPY)
+    solver = FsmSolver(llm, model="m")
+    calls = []
+
+    def stop_after_one():
+        calls.append(1)
+        return "spending cap" if len(calls) > 1 else None
+
+    run_dir = run_eval(
+        issues, solver, cache, runs, split="dev", sandboxes=provider, run_id="x",
+        stop_reason=stop_after_one,
+    )  # fmt: skip
+    first = json.loads((run_dir / "results.json").read_text())
+    assert first["complete"] is False and len(first["issues"]) == 1
+    assert first["config"]["stopped"] == {"reason": "spending cap", "completed": 1, "planned": 2}
+    assert "STOPPED EARLY (spending cap)" in (run_dir / "summary.md").read_text()
+
+    # Resume: only the missing issue runs, so only one more scripted conversation is consumed.
+    solver2 = FsmSolver(FakeLLM(HAPPY), model="m")
+    run_eval(issues, solver2, cache, runs, split="dev", sandboxes=provider, run_id="x", resume=True)
+    final = json.loads((run_dir / "results.json").read_text())
+    assert final["complete"] is True and final["config"]["stopped"] is None
+    assert [r["id"] for r in final["issues"]] == [i.id for i in issues]
+    assert len(solver2.llm.requests) == 4  # one issue's worth of calls, not two
+
+
+def test_resume_drops_a_torn_row_and_reruns_that_issue(real_issue, env):
+    cache, provider, runs = env
+    issue = real_issue(1)
+    run_dir = run_eval(
+        [issue], FsmSolver(FakeLLM(HAPPY), model="m"), cache, runs,
+        split="dev", sandboxes=provider, run_id="t",
+    )  # fmt: skip
+    rows = run_dir / "rows.jsonl"
+    rows.write_text(rows.read_text()[:-40])  # killed mid-write
+    stale = run_dir / "traces" / f"{issue.id}.jsonl"
+    assert stale.exists()
+    run_eval(
+        [issue], FsmSolver(FakeLLM(HAPPY), model="m"), cache, runs,
+        split="dev", sandboxes=provider, run_id="t", resume=True,
+    )  # fmt: skip
+    final = json.loads((run_dir / "results.json").read_text())
+    assert len(final["issues"]) == 1 and final["issues"][0]["resolution"]["resolved"]
+    events = [json.loads(line) for line in stale.read_text().splitlines()]
+    assert sum(e["stage"] == "solve" and e["kind"] == "stage_start" for e in events) == 1

@@ -413,6 +413,15 @@ def render_summary(results: dict[str, Any]) -> str:
         f"Solver `{cfg['solver']}` · split `{cfg['split']}` · {m['n_issues']} issues"
         f" · {m['n_errors']} with errors · commit `{cfg['git_sha'] or 'unknown'}`",
         "",
+        *(
+            [
+                f"STOPPED EARLY ({cfg['stopped']['reason']}): {cfg['stopped']['completed']} of"
+                f" {cfg['stopped']['planned']} planned issues finished.",
+                "",
+            ]
+            if cfg.get("stopped")
+            else []
+        ),
         "| Stage | Metric | Value | n |",
         "| --- | --- | --- | --- |",
     ]
@@ -469,6 +478,14 @@ def render_summary(results: dict[str, Any]) -> str:
             "Escalation precision is an upper bound: it only counts an escalation as wrong when"
             " the agent already held a resolving patch (ADR 0011).",
         ]
+    mix = {k: v for k, v in m.get("failures", {}).items() if v}
+    if mix:
+        lines += [
+            "",
+            "Failure mix (suggested by heuristics, ADR 0016): "
+            + ", ".join(f"{k}={v}" for k, v in mix.items())
+            + ".",
+        ]
     if rep["n_attempted"]:
         lines += [
             "",
@@ -494,6 +511,26 @@ def render_summary(results: dict[str, Any]) -> str:
     return "\n".join(lines) + "\n"
 
 
+ROWS_FILE = "rows.jsonl"
+
+
+def load_finished_rows(run_dir: Path) -> list[IssueResult]:
+    """Rows a previous, interrupted run already finished (one JSON object per line).
+
+    A torn last line, from a kill mid-write, is dropped; that issue is simply run again.
+    """
+    path = run_dir / ROWS_FILE
+    if not path.exists():
+        return []
+    rows: list[IssueResult] = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        try:
+            rows.append(IssueResult.model_validate_json(line))
+        except ValueError:
+            continue
+    return rows
+
+
 def run_eval(
     issues: list[Issue],
     solver: Solver,
@@ -508,7 +545,17 @@ def run_eval(
     extra_config: dict[str, Any] | None = None,
     ids: Collection[str] | None = None,
     created_after: date | None = None,
+    resume: bool = False,
+    stop_reason: Callable[[], str | None] | None = None,
 ) -> Path:
+    """Run ``solver`` over the selected issues and write the run directory.
+
+    Each finished issue is appended to ``rows.jsonl`` at once. With ``resume=True`` and an
+    existing ``run_id``, issues already in that file are skipped, so an interrupted paid run
+    continues instead of starting (and billing) over. ``stop_reason`` is polled before every
+    issue; a non-``None`` answer ends the run cleanly, recorded as ``config.stopped`` in a
+    results file whose ``complete`` is false.
+    """
     selected = select_issues(issues, split, limit, ids=ids, created_after=created_after)
     started_at = datetime.now(UTC)
     if run_id is None:
@@ -518,15 +565,34 @@ def run_eval(
             n += 1
             run_id = f"{stem}-{n}"
     run_dir = runs_root / run_id
-    run_dir.mkdir(parents=True, exist_ok=False)
-    rows = []
+    rows: list[IssueResult] = []
+    if resume and run_dir.exists():
+        rows = load_finished_rows(run_dir)
+        # rewrite the file without a torn tail so later appends start on a fresh line
+        (run_dir / ROWS_FILE).write_text(
+            "".join(r.model_dump_json() + "\n" for r in rows), encoding="utf-8"
+        )
+    else:
+        run_dir.mkdir(parents=True, exist_ok=False)
+    done = {r.id for r in rows}
+    stopped: dict[str, Any] | None = None
     for issue in selected:
+        if issue.id in done:
+            continue
+        if stop_reason and (reason := stop_reason()) is not None:
+            stopped = {"reason": reason, "completed": len(rows), "planned": len(selected)}
+            break
+        # a half-written trace from an interrupted attempt would otherwise get appended to
+        (run_dir / "traces" / f"{issue.id}.jsonl").unlink(missing_ok=True)
         row = run_issue(issue, solver, cache, run_dir, run_id, sandboxes)
         rows.append(row)
+        with (run_dir / ROWS_FILE).open("a", encoding="utf-8") as fh:
+            fh.write(row.model_dump_json() + "\n")
         if on_issue:
             on_issue(row)
     results = {
         "run_id": run_id,
+        "complete": stopped is None,
         "config": {
             "solver": solver.name,
             "split": split,
@@ -535,6 +601,7 @@ def run_eval(
             "created_after": created_after.isoformat() if created_after else None,
             "git_sha": _git_sha(),
             "started_at": started_at.isoformat(timespec="seconds"),
+            "stopped": stopped,
             **(extra_config or {}),
         },
         "metrics": aggregate(rows),
