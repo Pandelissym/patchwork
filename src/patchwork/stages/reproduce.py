@@ -10,17 +10,19 @@ from __future__ import annotations
 
 import time
 from pathlib import PurePosixPath
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import BaseModel
 
 from patchwork.dataset.mine import is_test_path
-from patchwork.eval.solver import Task
 from patchwork.llm import LLMClient, LLMResponse, Message, Usage
 from patchwork.sandbox import PathEscapeError, Sandbox, normalize_path
 from patchwork.tools import ToolSet, truncate
 from patchwork.tools.outcome import TestOutcome, run_pytest
 from patchwork.trace import TraceWriter
+
+if TYPE_CHECKING:
+    from patchwork.eval.solver import Task  # eval imports this module, so avoid a cycle
 
 STAGE = "reproduce"
 MAX_ISSUE_CHARS = 20_000
