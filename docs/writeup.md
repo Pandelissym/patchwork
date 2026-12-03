@@ -26,10 +26,11 @@ is on repositories with 3 to 19 source files, not how good any agent is.
 
 ## Limitations (read these before the numbers)
 
-- **Contamination is an open question.** Issues are from 2024 onward, which limits but does not
-  remove the chance that a model saw the issue and its fix in training. The dataset has no way to
-  prove otherwise, and the decision on how to handle pre-cutoff issues is not made yet. Treat
-  absolute resolution rates as optimistic; trust comparisons between variants more than levels.
+- **Contamination is possible.** Issues are from 2024 onward, which limits but does not remove the
+  chance that a model saw the issue and its fix in training, and nothing here can prove otherwise.
+  Results are reported before and after the model's training cutoff, pre-cutoff numbers are an
+  upper bound, and headline claims use the post-cutoff slice (ADR 0016). Treat absolute
+  resolution rates as optimistic; trust comparisons between variants more than levels.
 - **Escalation precision is an upper bound.** It counts an escalation as correct when the partial
   patch in the working tree did not already resolve the issue
   ([ADR 0011](adr/0011-escalation-rules-and-precision.md)). That does not show the agent could not

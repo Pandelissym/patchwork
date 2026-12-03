@@ -1,6 +1,6 @@
 # 0016. How to treat issues that may predate the model's training cutoff
 
-- **Status:** Proposed (not decided; the project owner chooses)
+- **Status:** Accepted (owner approved option 3 on 2026-12-03)
 - **Date:** 2026-12-03
 
 ## Context
@@ -52,10 +52,19 @@ Options combine: 3 now, plus 5 if the gap is large, is a natural path.
 
 ## Decision
 
-None yet. This is for the project owner to choose after seeing, ideally, a pilot run that reports
-the before/after gap.
+Option 3 now, with option 5 as the follow-up if the gap is large.
 
-What the code does in the meantime, without taking a side:
+- Run on all issues and report every metric before and after the evaluated model's training
+  cutoff (`patchwork compare --cutoff`). The cutoff is the provider's stated date, checked at run
+  time and written down in the write-up.
+- Pre-cutoff numbers are an upper bound and are labelled that way. Headline claims use the
+  post-cutoff slice, even though it is small and noisy.
+- The dataset is published in full. The issues, fixes and tests are already public upstream, so
+  publishing adds little contamination risk beyond what already exists. A benchmark canary string
+  in the dataset docs asks training-set filters to exclude it.
+- If the pre/post gap is large, re-mine later issues (option 5) before drawing conclusions.
+
+What the code does:
 
 - `patchwork eval` and `patchwork experiment` accept `--created-after YYYY-MM-DD`, a neutral
   filter on `Issue.created_at` (inclusive). It is recorded in the run's config.

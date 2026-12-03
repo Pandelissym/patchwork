@@ -38,7 +38,7 @@ the evaluator, never shown to the agent.
 | 2 | Triage and localization | dropped as stages ([ADR 0004](docs/adr/0004-drop-the-triage-stage.md), [ADR 0005](docs/adr/0005-localization-inside-the-agent-loop.md)) |
 | 3 | Docker sandbox and reproduction | done ([ADR 0006](docs/adr/0006-docker-sandbox-and-environment-images.md), [0007](docs/adr/0007-reproduction-check.md), [0008](docs/adr/0008-anthropic-adapter-and-cost-accounting.md)) |
 | 4 | Fixing, escalation, budgets | done ([ADR 0010](docs/adr/0010-budgets-loop-detection-and-tool-errors.md), [0011](docs/adr/0011-escalation-rules-and-precision.md), [0012](docs/adr/0012-orchestrator-variants.md), [0013](docs/adr/0013-resolution-evaluator.md)) |
-| 5 | Experiments | done: tooling and evaluator validation ([ADR 0014](docs/adr/0014-evaluator-validation-controls.md), [0015](docs/adr/0015-experiment-framework.md), [0016](docs/adr/0016-contamination-of-pre-cutoff-issues.md), proposed); the paid runs are yours to execute |
+| 5 | Experiments | done: tooling and evaluator validation ([ADR 0014](docs/adr/0014-evaluator-validation-controls.md), [0015](docs/adr/0015-experiment-framework.md), [0016](docs/adr/0016-contamination-of-pre-cutoff-issues.md)); the paid runs are yours to execute |
 | 6 | Demo app, write-up, dataset docs | code and docs done; the live demo, video and results are manual ([ADR 0017](docs/adr/0017-demo-app-design-and-safety-allowlist.md), [0018](docs/adr/0018-github-client-and-app-authentication.md), [0019](docs/adr/0019-write-up-and-limitations-honesty-policy.md)) |
 
 ## Demo
@@ -258,8 +258,9 @@ Issues the evaluator cannot judge (for example, tests that need a newer Python t
 sandbox's) are counted separately and left out of the rates
 ([ADR 0014](docs/adr/0014-evaluator-validation-controls.md)).
 
-Whether to treat issues from before the model's training cutoff differently is undecided
-([ADR 0016](docs/adr/0016-contamination-of-pre-cutoff-issues.md), proposed). Meanwhile
+Issues from before a model's training cutoff may have been seen in training. Results are reported
+before and after the cutoff, pre-cutoff numbers count as an upper bound, and headline claims use
+the post-cutoff slice ([ADR 0016](docs/adr/0016-contamination-of-pre-cutoff-issues.md)).
 `--created-after YYYY-MM-DD` filters issues and `patchwork compare --cutoff YYYY-MM-DD` reports
 resolution before and after a date, without changing any default.
 
