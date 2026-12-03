@@ -155,3 +155,25 @@ def test_viewer_handles_real_trace_writer_output(tmp_path):
         trace.emit("localize", "llm_call", model="m", prompt="p", tokens_in=1, cost_usd=0.1)
     events = load_run(tmp_path)["traces"]["a__b-1"]
     assert [e["kind"] for e in events] == ["stage_start", "llm_call"]
+
+
+def test_viewer_carries_end_to_end_outcomes_and_escalation_events(run_dir):
+    results = json.loads((run_dir / "results.json").read_text())
+    results["issues"][0] |= {
+        "solved": True,
+        "outcome": {
+            "kind": "escalation",
+            "patch": None,
+            "escalation": {"reason": "loop_detected", "summary": "</script> stuck", "evidence": {}},
+        },
+        "resolution": {"evaluable": True, "resolved": False, "reason": "no patch"},
+    }
+    (run_dir / "results.json").write_text(json.dumps(results))
+    with TraceWriter(run_dir, "r", "acme__widgets-1") as trace:
+        trace.emit("escalate", "escalation", result={"reason": "loop_detected"})
+    page = build_viewer(run_dir).read_text()
+    data = _embedded(page)
+    assert data["results"]["issues"][0]["outcome"]["escalation"]["reason"] == "loop_detected"
+    assert any(e["kind"] == "escalation" for e in data["traces"]["acme__widgets-1"])
+    assert "</script> stuck" not in page  # untrusted text cannot close the data script
+    assert '"escalated"' in page and "unresolved" in page

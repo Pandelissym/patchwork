@@ -58,11 +58,11 @@ th button { all: unset; cursor: pointer; font-weight: 600; display: inline-flex;
 th button:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
 .badge { display: inline-block; padding: 0 .45rem; border-radius: 999px; border: 1px solid var(--border);
   font-size: 12px; white-space: nowrap; }
-.badge.ok, .out-hit { color: var(--ok); border-color: var(--ok); }
-.badge.bad, .out-error, .out-miss { color: var(--bad); border-color: var(--bad); }
+.badge.ok, .out-hit, .out-resolved { color: var(--ok); border-color: var(--ok); }
+.badge.bad, .out-error, .out-miss, .out-unresolved { color: var(--bad); border-color: var(--bad); }
 .badge.stage { color: var(--accent); border-color: var(--accent); }
-.out-hit, .out-error, .out-miss { display: inline-block; padding: 0 .45rem; border: 1px solid; border-radius: 999px; font-size: 12px; }
-.out-hit::before { content: "\2713\00a0"; } .out-error::before { content: "!\00a0"; } .out-miss::before { content: "\2717\00a0"; }
+.out-hit, .out-error, .out-miss, .out-resolved, .out-unresolved, .out-escalated { display: inline-block; padding: 0 .45rem; border: 1px solid; border-radius: 999px; font-size: 12px; }
+.out-hit::before, .out-resolved::before { content: "\2713\00a0"; } .out-unresolved::before { content: "\2717\00a0"; } .out-escalated::before { content: "\21AA\00a0"; } .out-error::before { content: "!\00a0"; } .out-miss::before { content: "\2717\00a0"; }
 .toolbar { display: flex; gap: .5rem; margin: .5rem 0; }
 .stage-sec { margin-top: 1rem; }
 .events { list-style: none; margin: 0; padding: 0; border-left: 2px solid var(--border); margin-left: .4rem; }
@@ -265,6 +265,9 @@ pre.test span { display: block; }
 
   // ---- derived per-issue facts ----
   function outcome(row) {
+    // End-to-end runs: what the agent shipped, as judged by the evaluator (fix and escalate metrics).
+    if (row.outcome && row.outcome.kind === "patch") return row.resolution && row.resolution.resolved ? "resolved" : "unresolved";
+    if (row.outcome && row.outcome.kind === "escalation") return "escalated";
     if (row.errors && Object.keys(row.errors).length) return "error";
     var h = row.hits && row.hits["@5"];
     if (h === true) return "hit";
@@ -272,7 +275,8 @@ pre.test span { display: block; }
     return "n/a";
   }
   function outcomeNode(o) {
-    return o === "n/a" ? el("span", { class: "muted", text: "n/a" }) : el("span", { class: "out-" + o, text: o === "hit" ? "hit@5" : o === "miss" ? "miss@5" : "error" });
+    var labels = { hit: "hit@5", miss: "miss@5", error: "error", resolved: "resolved", unresolved: "patch, unresolved", escalated: "escalated" };
+    return o === "n/a" ? el("span", { class: "muted", text: "n/a" }) : el("span", { class: "out-" + o, text: labels[o] || o });
   }
   function issueStats(row) {
     var evs = TRACES[row.id] || [];
@@ -372,7 +376,7 @@ pre.test span { display: block; }
     var search = el("input", { type: "search", id: "f-text", oninput: function () { filterText = search.value; draw(); } });
     search.value = filterText;
     var sel = el("select", { id: "f-out", onchange: function () { filterOutcome = sel.value; draw(); } },
-      ["all", "hit", "miss", "error", "n/a"].map(function (o) { return el("option", { value: o, text: o === "all" ? "All outcomes" : o }); }));
+      ["all", "resolved", "unresolved", "escalated", "hit", "miss", "error", "n/a"].map(function (o) { return el("option", { value: o, text: o === "all" ? "All outcomes" : o }); }));
     sel.value = filterOutcome;
     root.appendChild(el("div", { class: "controls" }, [
       el("label", { for: "f-text" }, ["Filter by id, repo or file", search]),
@@ -412,6 +416,12 @@ pre.test span { display: block; }
     var dl = el("dl", { class: "kv" });
     function kv(k, v) { dl.appendChild(el("dt", { text: k })); dl.appendChild(el("dd", null, [v])); }
     kv("Outcome", outcomeNode(outcome(row)));
+    if (row.outcome && row.outcome.escalation) {
+      var esc = row.outcome.escalation;
+      kv("Escalation", document.createTextNode(esc.reason + ": " + esc.summary));
+      if (row.resolution) kv("Escalation was", document.createTextNode(!row.resolution.evaluable ? "unknown (not evaluable)" : row.resolution.resolved ? "imprecise: a resolving patch was in hand" : "precise"));
+    }
+    if (row.resolution) kv("Evaluator", document.createTextNode(row.resolution.reason));
     kv("Repo / split", document.createTextNode(scalar(row.repo) + " / " + scalar(row.split)));
     Object.keys(row).forEach(function (k) {
       if (["id", "repo", "split"].indexOf(k) >= 0 || row[k] == null) return;
