@@ -1,0 +1,3 @@
+{"run_id":"r","issue_id":"acme__widgets-3","stage":"localize","step":0,"kind":"stage_start"}
+{"run_id":"r","issue_id":"acme__widgets-3","stage":"localize","step":1,"kind":"error","result":"RuntimeError: boom","duration_ms":3}
+not json at all
