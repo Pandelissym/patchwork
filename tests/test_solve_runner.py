@@ -209,3 +209,24 @@ def test_resume_drops_a_torn_row_and_reruns_that_issue(real_issue, env):
     assert len(final["issues"]) == 1 and final["issues"][0]["resolution"]["resolved"]
     events = [json.loads(line) for line in stale.read_text().splitlines()]
     assert sum(e["stage"] == "solve" and e["kind"] == "stage_start" for e in events) == 1
+
+
+def test_reproduce_stage_can_be_routed_to_another_model(real_issue, env):
+    from patchwork.llm import RoutingLLM
+
+    fake = FakeLLM(HAPPY)
+    llm = RoutingLLM(fake, {"cheap": "haiku", "strong": "sonnet"})
+    solver = FsmSolver(llm, model="strong", reproduce_model="cheap")
+    run(solver, [real_issue()], env)
+    assert [r["model"] for r in fake.requests] == ["haiku", "haiku", "sonnet", "sonnet"]
+    assert set(llm.by_model) == {"haiku", "sonnet"}
+
+
+def test_fix_directly_with_no_routing_uses_one_model(real_issue, env):
+    fake = FakeLLM(HAPPY[2:])
+    run(
+        FsmSolver(fake, model="strong", reproduce_model="cheap", mode="fix_directly"),
+        [real_issue()],
+        env,
+    )
+    assert {r["model"] for r in fake.requests} == {"strong"}

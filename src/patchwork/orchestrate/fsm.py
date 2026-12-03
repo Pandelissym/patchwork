@@ -118,7 +118,7 @@ def _reproduce_state(
                 sandbox,
                 llm,
                 trace,
-                model=cfg.model,
+                model=cfg.reproduce_with,
                 max_steps=cfg.repro_steps_per_attempt,
                 test_timeout=cfg.test_timeout,
                 budget=budget,

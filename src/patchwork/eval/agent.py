@@ -71,6 +71,7 @@ class _OrchestratedSolver:
         llm: LLMClient,
         *,
         model: str = DEFAULT_MODEL,
+        reproduce_model: str | None = None,
         mode: str = "reproduce_first",
         max_steps: int | None = 40,
         max_cost_usd: float | None = 2.0,
@@ -91,6 +92,7 @@ class _OrchestratedSolver:
         }
         self.cfg = OrchestratorConfig(
             model=model,
+            reproduce_model=reproduce_model,
             mode=mode,  # type: ignore[arg-type]
             max_repro_attempts=max_repro_attempts,
             test_timeout=test_timeout,

@@ -23,12 +23,17 @@ SandboxFactory = Callable[[], AbstractContextManager[Sandbox]]
 @dataclass
 class OrchestratorConfig:
     model: str
+    reproduce_model: str | None = None  # route the reproduce stage elsewhere (ADR 0015)
     mode: Mode = "reproduce_first"
     max_repro_attempts: int = 3
     repro_steps_per_attempt: int = 10
     test_timeout: float = 120.0
     suite_timeout: float = 600.0
     max_submissions: int = 3
+
+    @property
+    def reproduce_with(self) -> str:
+        return self.reproduce_model or self.model
 
     def fix_config(self, **overrides: Any) -> FixConfig:
         return FixConfig(
