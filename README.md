@@ -8,6 +8,28 @@ whose real fixes are known. See [the project proposal](docs/project-description.
 original design, and the [architecture decision records](docs/adr/README.md) for what has changed
 since and why.
 
+No results are published yet. The paid evaluation runs have not been executed, and every number in
+this repo comes from free checks (see the oracle validation in
+[ADR 0014](docs/adr/0014-evaluator-validation-controls.md)).
+
+## How it works
+
+```mermaid
+flowchart LR
+    I[Issue text] --> O{Orchestrator<br/>fsm or loop}
+    S[(History-free<br/>repo snapshot)] --> O
+    O -->|tool calls| T[Tools] --> D[Docker sandbox<br/>no network, non-root]
+    O -->|every step| L[(Trace log)]
+    O --> R{Outcome}
+    R -->|verified fix| P[Patch / draft PR]
+    R -->|budget, loop, ambiguity,<br/>no repro, broken tests| E[Escalation with evidence]
+    P --> V[Evaluator<br/>maintainers' tests]
+    L --> W[Trace viewer]
+```
+
+Only the orchestrator talks to the model. Ground truth (the real fix and tests) is used only by
+the evaluator, never shown to the agent.
+
 ## Status
 
 | Phase | What | State |
