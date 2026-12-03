@@ -16,7 +16,7 @@ since and why.
 | 2 | Triage and localization | dropped as stages ([ADR 0004](docs/adr/0004-drop-the-triage-stage.md), [ADR 0005](docs/adr/0005-localization-inside-the-agent-loop.md)) |
 | 3 | Docker sandbox and reproduction | done ([ADR 0006](docs/adr/0006-docker-sandbox-and-environment-images.md), [0007](docs/adr/0007-reproduction-check.md), [0008](docs/adr/0008-anthropic-adapter-and-cost-accounting.md)) |
 | 4 | Fixing, escalation, budgets | done ([ADR 0010](docs/adr/0010-budgets-loop-detection-and-tool-errors.md), [0011](docs/adr/0011-escalation-rules-and-precision.md), [0012](docs/adr/0012-orchestrator-variants.md), [0013](docs/adr/0013-resolution-evaluator.md)) |
-| 5 | Experiments | next (the trace viewer is already built, [ADR 0009](docs/adr/0009-static-trace-viewer.md)) |
+| 5 | Experiments | done: tooling and evaluator validation ([ADR 0014](docs/adr/0014-evaluator-validation-controls.md), [0015](docs/adr/0015-experiment-framework.md), [0016](docs/adr/0016-contamination-of-pre-cutoff-issues.md), proposed); the paid runs are yours to execute |
 | 6 | Demo app and write-up | planned |
 
 ## Setup
@@ -132,6 +132,99 @@ These repos have between 3 and 19 source files, so finding the right file is eas
 That is why localization is part of the agent's loop rather than a separately scored stage. Whether
 the agent looked in the right place is measured from its traces instead
 ([ADR 0005](docs/adr/0005-localization-inside-the-agent-loop.md)).
+
+## Experiments
+
+Three controlled comparisons, each a config in `experiments/` ([ADR 0015](docs/adr/0015-experiment-framework.md);
+the localization experiment was dropped, [ADR 0005](docs/adr/0005-localization-inside-the-agent-loop.md)):
+
+| Config | Arms | Question |
+| --- | --- | --- |
+| `orchestration.toml` | `fsm` vs `loop` | Does structure beat autonomy? |
+| `model-routing.toml` | strong everywhere vs a cheap model for the reproduce stage | How much cost can be cut without losing fixes? |
+| `reproduce-first.toml` | reproduce first vs fix directly | Does writing a failing test first pay for itself? |
+
+The baseline arm (`fsm`, reproduce-first, strong model) is identical in all three, so it runs once
+under `orchestration` and the other two reuse it. Run `orchestration` first.
+
+Each arm runs over the same issues, 2 repeats by default, into `experiments/<name>/<arm>-<rep>/`
+(ordinary run directories). Re-running the same command resumes: finished issues and runs are
+skipped, and model responses are cached on disk, so an interrupted run does not re-bill. Repeats
+use separate cache keys, so they stay independent samples.
+
+### Before spending anything
+
+```sh
+# Free: check that the evaluator itself is right. oracle submits the real fix (evaluator-side
+# ground truth, not an agent); noop submits nothing useful. See ADR 0014.
+uv run patchwork eval --solver oracle --split dev
+uv run patchwork eval --solver noop --split dev --limit 10
+
+# Free: what would this cost, at most?
+uv run patchwork experiment experiments/orchestration.toml --milestone --dry-run
+```
+
+`--dry-run` prints issues x arms x repeats and the worst-case dollars: every issue spending its
+whole per-issue cap (default $2). Real spend is a fraction of that, but nothing here has been run
+with a real model yet, so there is no measured figure; take it from the pilot below.
+
+### The paid runs (you run these)
+
+```sh
+export ANTHROPIC_API_KEY=...
+
+# 1. Pilot on the dev split: 5 issues, 1 repeat, 2 arms. Worst case $20, capped at $15.
+uv run patchwork experiment experiments/orchestration.toml --split dev --limit 5 --repeats 1 \
+    --max-total-usd 15
+uv run patchwork compare orchestration      # read usd_per_issue off this, then scale it up
+
+# 2. The milestone runs on the held-out test split (32 issues x 2 repeats).
+uv run patchwork experiment experiments/orchestration.toml  --milestone --max-total-usd 150
+uv run patchwork experiment experiments/model-routing.toml  --milestone --max-total-usd 100
+uv run patchwork experiment experiments/reproduce-first.toml --milestone --max-total-usd 100
+
+# 3. Reports (markdown, also written to experiments/<name>/report.md)
+uv run patchwork compare orchestration
+uv run patchwork compare model-routing
+uv run patchwork compare reproduce-first
+```
+
+| Run | Issue runs | Worst case |
+| --- | --- | --- |
+| `orchestration` (2 arms) | 128 | $256 |
+| `model-routing` (1 new arm, reuses `fsm`) | 64 | $128 |
+| `reproduce-first` (1 new arm, reuses `fsm`) | 64 | $128 |
+
+The worst cases total $512, which is more than the proposal's $50-$300, so the guards matter.
+`--max-total-usd` stops cleanly before spend could pass it, records the stop in the run and
+prints how to resume; run the same command again with a higher cap to continue. For a cheaper
+study, `--limit 16` halves each figure. The test split is only used with `--milestone`; tune on
+`dev`.
+
+### Reading the results
+
+`patchwork compare` prints, per arm: resolution rate, cost per issue, cost per resolved issue and
+escalation precision as mean ± standard deviation over the repeats, plus cost by model and the
+**failure mix**. Failure categories are the proposal's list plus a few additions
+([ADR 0015](docs/adr/0015-experiment-framework.md)); the auto-tagger only *suggests* a category.
+Overrule it in `experiments/<name>.failures.toml`:
+
+```toml
+[[tag]]
+issue = "pallets__click-3298"
+category = "misread_issue"   # see patchwork.failures.Category for the list
+arm = "fsm"                  # optional; omit to apply to every arm and repeat
+note = "Fixed the symptom the title names, not the one in the body."
+```
+
+Issues the evaluator cannot judge (for example, tests that need a newer Python than the
+sandbox's) are counted separately and left out of the rates
+([ADR 0014](docs/adr/0014-evaluator-validation-controls.md)).
+
+Whether to treat issues from before the model's training cutoff differently is undecided
+([ADR 0016](docs/adr/0016-contamination-of-pre-cutoff-issues.md), proposed). Meanwhile
+`--created-after YYYY-MM-DD` filters issues and `patchwork compare --cutoff YYYY-MM-DD` reports
+resolution before and after a date, without changing any default.
 
 ## Design decisions
 
