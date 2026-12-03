@@ -14,8 +14,8 @@ since and why.
 | --- | --- | --- |
 | 1 | Dataset, eval harness, trace format | done |
 | 2 | Triage and localization | dropped as stages ([ADR 0004](docs/adr/0004-drop-the-triage-stage.md), [ADR 0005](docs/adr/0005-localization-inside-the-agent-loop.md)) |
-| 3 | Docker sandbox and reproduction | next |
-| 4 | Fixing, escalation, budgets | planned |
+| 3 | Docker sandbox and reproduction | done ([ADR 0006](docs/adr/0006-docker-sandbox-and-environment-images.md), [0007](docs/adr/0007-reproduction-check.md), [0008](docs/adr/0008-anthropic-adapter-and-cost-accounting.md)) |
+| 4 | Fixing, escalation, budgets | next |
 | 5 | Experiments and trace viewer | planned |
 | 6 | Demo app and write-up | planned |
 
@@ -70,6 +70,27 @@ Agents only ever see the issue text and a snapshot of the repo at `base_commit`.
 `git archive` export, so there is no history through which the real fix could leak
 ([ADR 0002](docs/adr/0002-history-free-repo-snapshots.md)).
 
+### Agent solver (reproduction)
+
+```sh
+export ANTHROPIC_API_KEY=...          # ANTHROPIC_BASE_URL is optional
+uv run patchwork eval --solver agent --split dev --limit 5 --model claude-sonnet-4-5
+```
+
+This calls the Anthropic API, so it costs money. Per issue, the agent gets the issue text and
+tools (read, list, search, write or edit test files, run tests) inside a Docker sandbox, and
+tries to write a failing pytest test within a step and cost budget. Then the **reproduction
+check** runs: the test is valid only if it fails on `base_commit` and passes once the issue's real
+fix is applied. The real fix is used by the checker alone and never shown to the agent
+([ADR 0007](docs/adr/0007-reproduction-check.md)). Results gain `valid_repro_rate`, per-issue
+reproduction details, token counts and cost.
+
+Requirements: a running Docker daemon and network access on first use. The first run for each
+repo and commit builds an environment image with the dependencies installed
+([ADR 0006](docs/adr/0006-docker-sandbox-and-environment-images.md)); containers then run with no
+network, as a non-root user, with CPU, memory, pid and time limits, and are destroyed after each
+stage. Clear built images with `docker image prune -a --filter label=patchwork=env`.
+
 ### Baseline (no LLM)
 
 `--solver baseline` ranks source files with BM25 over the issue text. It is kept as a reference
@@ -96,6 +117,11 @@ The main changes from the proposal so far:
   reproducing and fixing. The localization experiment is dropped, which leaves three experiments:
   orchestration, model routing and reproduce-first.
 
+- **Docker sandbox with per-commit environment images.** Dependencies install at build time with
+  network; agent code runs with `--network none`, no credentials and no git history.
+- **Reproduction is checked against the real fix.** A test counts only if it fails before the fix
+  and passes after it, which makes the hardest stage automatically verifiable.
+
 Each decision, with the alternatives and their trade-offs, is in [docs/adr](docs/adr/README.md).
 
 ## Development
@@ -106,5 +132,8 @@ uv run pytest -m "not llm and not docker and not slow"  # what CI runs
 uv run ruff check . && uv run ruff format .
 ```
 
-Test markers: `llm` (real API calls, costs money), `docker` (needs a Docker daemon), `slow`
-(network or long-running).
+Test markers: `llm` (real API calls, costs money), `docker` (needs a Docker daemon; builds an
+image from PyPI), `slow` (network or long-running). Run `uv run pytest -m docker` and
+`uv run pytest -m llm` yourself; neither runs by default in CI. Everything else, including the
+whole agent loop, uses `FakeLLM` and a temp-directory `LocalSandbox` that exists for tests only and
+is not secure.
