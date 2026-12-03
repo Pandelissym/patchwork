@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
 from patchwork.llm.base import LLMClient, LLMResponse, Message, Usage
@@ -49,8 +49,9 @@ class MeteredLLM:
     Put it *inside* a ``CachingLLM`` so cache hits, which cost nothing, are not counted.
     """
 
-    def __init__(self, inner: LLMClient) -> None:
+    def __init__(self, inner: LLMClient, on_call: Callable[[float], None] | None = None) -> None:
         self.inner = inner
+        self.on_call = on_call  # told the running total after every paid call
         self.calls = 0
         self.total_usd = 0.0
 
@@ -65,4 +66,6 @@ class MeteredLLM:
         resp = self.inner.complete(messages, model=model, tools=tools, **settings)
         self.calls += 1
         self.total_usd += resp.usage.cost_usd
+        if self.on_call:
+            self.on_call(self.total_usd)
         return resp

@@ -96,3 +96,18 @@ def test_meter_counts_only_provider_calls_inside_a_cache(tmp_path):
     llm.complete(MSGS, model="m")
     llm.complete(MSGS, model="m")
     assert meter.calls == 1 and meter.total_usd == 0.25
+
+
+def test_unwritable_cache_does_not_lose_the_paid_response(tmp_path):
+    blocker = tmp_path / "file"
+    blocker.write_text("x")
+    llm = CachingLLM(FakeLLM([resp("paid")]), blocker / "sub")  # cannot mkdir under a file
+    assert llm.complete(MSGS, model="m").text == "paid" and llm.store_failures == 1
+
+
+def test_meter_reports_running_total_after_each_paid_call():
+    seen = []
+    meter = MeteredLLM(FakeLLM([resp(cost=1.0), resp(cost=2.0)]), on_call=seen.append)
+    meter.complete(MSGS, model="m")
+    meter.complete(MSGS, model="m")
+    assert seen == [1.0, 3.0]

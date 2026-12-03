@@ -47,6 +47,8 @@ def parse_junit(xml_text: str) -> dict[str, TestStatus]:
     for case in root.iter("testcase"):
         name = f"{case.get('classname', '')}::{case.get('name', '')}"
         children = {c.tag for c in case}
+        if out.get(name) == "failed":
+            continue  # duplicate ids: a failure is never masked by a later pass
         if children & {"failure", "error"}:
             out[name] = "failed"
         elif "skipped" in children:

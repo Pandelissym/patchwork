@@ -15,6 +15,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import uuid
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
@@ -49,6 +50,7 @@ class CachingLLM:
         self.hits = 0
         self.misses = 0
         self.corrupt = 0
+        self.store_failures = 0
         self.saved_usd = 0.0
 
     def _path(self, key: str) -> Path:
@@ -76,11 +78,14 @@ class CachingLLM:
             return cached
         resp = self.inner.complete(messages, model=model, tools=tools, **settings)
         self.misses += 1
-        self._store(path, resp)
+        try:
+            self._store(path, resp)
+        except OSError:  # never lose a response that was already paid for
+            self.store_failures += 1
         return resp
 
     def _store(self, path: Path, resp: LLMResponse) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+        tmp = path.with_name(f"{path.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
         tmp.write_text(resp.model_dump_json(), encoding="utf-8")
         os.replace(tmp, path)  # atomic: an interrupted write never leaves a half entry

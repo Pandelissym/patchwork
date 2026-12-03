@@ -132,7 +132,10 @@ def run_issue(
             elif isinstance(solver, Reproducer):
                 _reproduce_and_check(issue, task, solver, repo_path, sandboxes, ctx, row)
     row.duration_s = round(time.perf_counter() - start, 3)
-    row.failure = suggest_failure(row)
+    try:
+        row.failure = suggest_failure(row)
+    except Exception as exc:  # a tagging bug must not abort a run that already cost money
+        row.errors["failure_tag"] = f"{type(exc).__name__}: {exc}"
     return row
 
 
@@ -569,9 +572,9 @@ def run_eval(
     if resume and run_dir.exists():
         rows = load_finished_rows(run_dir)
         # rewrite the file without a torn tail so later appends start on a fresh line
-        (run_dir / ROWS_FILE).write_text(
-            "".join(r.model_dump_json() + "\n" for r in rows), encoding="utf-8"
-        )
+        tmp = run_dir / (ROWS_FILE + ".tmp")
+        tmp.write_text("".join(r.model_dump_json() + "\n" for r in rows), encoding="utf-8")
+        tmp.replace(run_dir / ROWS_FILE)  # atomic: a kill here cannot truncate paid rows
     else:
         run_dir.mkdir(parents=True, exist_ok=False)
     done = {r.id for r in rows}

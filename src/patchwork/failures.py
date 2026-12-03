@@ -14,7 +14,7 @@ from enum import StrEnum
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 
 if TYPE_CHECKING:
     from patchwork.eval.runner import IssueResult
@@ -111,7 +111,8 @@ def suggest_failure(row: IssueResult) -> FailureTag | None:
             return _suggest(Category.FIX_TOO_NARROW, "low", "no verified fix found")
         return _suggest(Category.UNCLASSIFIED, "low", esc.reason)
 
-    assert out.patch is not None
+    if out.patch is None or res is None:
+        return None
     if not res.applied:
         return _suggest(Category.UNCLASSIFIED, "low", res.reason)
     if _TIMEOUT.search(res.output):
@@ -136,6 +137,8 @@ def suggest_failure(row: IssueResult) -> FailureTag | None:
 
 
 class ManualTag(BaseModel):
+    model_config = ConfigDict(extra="forbid")  # a typo'd key must not widen a tag's scope
+
     issue: str
     category: Category
     arm: str | None = None  # None: applies to every arm
@@ -151,6 +154,10 @@ def load_manual_tags(path: Path) -> list[ManualTag]:
         data = tomllib.loads(path.read_text(encoding="utf-8"))
     except (OSError, tomllib.TOMLDecodeError) as exc:
         raise ValueError(f"{path}: {exc}") from exc
+    if set(data) - {"tag"}:
+        raise ValueError(
+            f"{path}: only [[tag]] tables are allowed, found {sorted(set(data) - {'tag'})}"
+        )
     tags = []
     for n, entry in enumerate(data.get("tag", []), start=1):
         try:

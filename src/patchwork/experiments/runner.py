@@ -95,7 +95,9 @@ def _arm_record(manifest: dict[str, Any], name: str) -> dict[str, Any] | None:
     return next((a for a in manifest.get("arms", []) if a["name"] == name), None)
 
 
-def _check_reuse(exp: Experiment, arm: Arm, out_root: Path, manifest: dict[str, Any]) -> None:
+def _check_reuse(
+    exp: Experiment, arm: Arm, out_root: Path, manifest: dict[str, Any], repeats: int
+) -> None:
     """Reusing another experiment's runs is only sound if nothing differs but the label."""
     source_name, source_arm = (arm.reuse or "").split("/")
     source = _read_json(out_root / source_name / "experiment.json")
@@ -121,6 +123,11 @@ def _check_reuse(exp: Experiment, arm: Arm, out_root: Path, manifest: dict[str, 
     if differs:
         raise ExperimentError(
             f"Arm {arm.name!r} cannot reuse {arm.reuse}: settings differ ({', '.join(differs)})."
+        )
+    if int(source.get("repeats", 0)) < repeats:
+        raise ExperimentError(
+            f"Arm {arm.name!r} cannot reuse {arm.reuse}: it ran {source.get('repeats')} repeat(s), "
+            f"{repeats} needed."
         )
     for key in ("issues", "split", "created_after"):
         if source.get(key) != manifest[key]:
@@ -170,13 +177,17 @@ def run_experiment(
             f"{out_dir} was started with different arms, issues or models. Resuming would mix "
             "incomparable runs; use another experiment name or choose a new --out."
         )
-    _write_json(out_dir / "experiment.json", manifest | {"repeats": repeats})
-
     for arm in exp.arms:
         if arm.reuse:
-            _check_reuse(exp, arm, out_root, manifest)
-    meter = MeteredLLM(base_llm)
+            _check_reuse(exp, arm, out_root, manifest, repeats)
+    _write_json(out_dir / "experiment.json", manifest | {"repeats": repeats})
+
     prior = read_spend(out_dir)
+    # persisted after every paid call, so a kill mid-issue cannot lose billed dollars
+    meter = MeteredLLM(
+        base_llm,
+        on_call=lambda total: _write_json(out_dir / "spend.json", {"usd": round(prior + total, 6)}),
+    )
     result = ExperimentRun(out_dir, plan(exp, len(selected), repeats), spent_usd=prior)
 
     def spent() -> float:
