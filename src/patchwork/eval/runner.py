@@ -207,6 +207,8 @@ def _solve_and_evaluate(
         ctx.trace.emit("escalate", "escalation", result=escalation.model_dump())
         outcome = Outcome(kind="escalation", escalation=escalation)
     row.outcome = outcome
+    if outcome.escalation and outcome.escalation.reason == "stage_error":
+        row.errors.setdefault("solve", outcome.escalation.summary)
     row.reproduction = outcome.reproduction
     row.reproduce_attempted = outcome.mode == "reproduce_first"
     row.steps = budget.steps
@@ -297,6 +299,8 @@ def is_precise_escalation(r: IssueResult) -> bool | None:
     """
     if not (r.outcome and r.outcome.kind == "escalation" and r.resolution):
         return None
+    if r.outcome.escalation and r.outcome.escalation.reason == "stage_error":
+        return None  # an infrastructure failure says nothing about whether escalating was right
     return not r.resolution.resolved if r.resolution.evaluable else None
 
 
@@ -308,7 +312,11 @@ def _fix_and_escalate_metrics(rows: list[IssueResult]) -> dict[str, Any]:
     judged_patches = [r for r in patches if r in judged]
     judged_esc = [r for r in escalations if is_precise_escalation(r) is not None]
     precise = [r for r in judged_esc if is_precise_escalation(r)]
-    reasons = Counter(r.outcome.escalation.reason for r in escalations if r.outcome.escalation)
+    reasons = Counter(
+        r.outcome.escalation.reason
+        for r in escalations
+        if r.outcome and r.outcome.escalation is not None
+    )
     resolved = [r for r in judged if is_resolved(r)]
     return {
         "fix": {
@@ -320,6 +328,7 @@ def _fix_and_escalate_metrics(rows: list[IssueResult]) -> dict[str, Any]:
             "n_patches": len(patches),
             "n_resolved": len(resolved),
             "n_unevaluable": len(solved) - len(judged),
+            "n_evaluator_errors": sum("evaluate" in r.errors for r in solved),
         },
         "escalate": {
             "escalation_rate": len(escalations) / len(solved) if solved else None,
@@ -425,6 +434,15 @@ def render_summary(results: dict[str, Any]) -> str:
             f" {per['steps_per_issue']:.1f}; solver seconds per issue"
             f" {per['seconds_per_issue']:.0f}.",
             "",
+            *(
+                [
+                    f"WARNING: the evaluator crashed on {fx['n_evaluator_errors']} run(s); they are"
+                    " excluded from the rates above.",
+                    "",
+                ]
+                if fx["n_evaluator_errors"]
+                else []
+            ),
             "Escalation precision is an upper bound: it only counts an escalation as wrong when"
             " the agent already held a resolving patch (ADR 0011).",
         ]

@@ -7,7 +7,7 @@ inside a stage. In ``fix_directly`` mode the reproduce state is skipped.
 from __future__ import annotations
 
 from patchwork.budget import Budget
-from patchwork.escalation import Outcome
+from patchwork.escalation import Outcome, ReasonCode
 from patchwork.eval.solver import Task
 from patchwork.guard import Guard
 from patchwork.llm import LLMClient
@@ -46,7 +46,7 @@ def solve_fsm(
     repro: ReproductionResult | None = None
     partial = ""
 
-    def escalate(reason, detail: str = "") -> Outcome:
+    def escalate(reason: ReasonCode, detail: str = "") -> Outcome:
         esc = make_escalation(reason, detail, budget=budget, guard=guard, partial_patch=partial)
         return escalation_outcome(esc, trace, orchestrator=NAME, mode=cfg.mode, reproduction=repro)
 
@@ -145,6 +145,7 @@ def _reproduce_state(
         hint += f"- Attempt {attempt} ended without a failing test ({last.status}). "
         for path in last.files:  # leftovers of a failed attempt must not pollute later runs
             sandbox.exec(["rm", "-f", "--", path], timeout=30)
+            guard.detector.forget(path)
         if last.pre_fix_output:
             hint += f"Its last output: {truncate(last.pre_fix_output, 400)}\n"
     esc = make_escalation(

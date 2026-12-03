@@ -107,6 +107,6 @@ class Journal:
             stage=self.stage,
             attempts=list(self.actions),
             last_test_output=truncate(self.last_test_output.strip(), 3000, keep_tail=0.7),
-            partial_patch=truncate(partial_patch, 20_000),
+            partial_patch=partial_patch,  # never truncated: the evaluator applies it
             cost=cost,
         )

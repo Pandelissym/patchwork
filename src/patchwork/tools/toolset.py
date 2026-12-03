@@ -359,7 +359,10 @@ class ToolSet:
 
     def _existing_content(self, rel: str) -> str | None:
         """Current content, or ``None`` if the file does not exist (a read error is not that)."""
-        if self.sandbox.exec(["test", "-e", rel], timeout=30).exit_code != 0:
+        probe = self.sandbox.exec(["test", "-e", rel], timeout=30)
+        if probe.timed_out or probe.exit_code not in (0, 1):
+            raise TransientToolError(f"could not check whether {rel} exists")
+        if probe.exit_code == 1:
             return None
         return self.sandbox.read_file(rel)
 

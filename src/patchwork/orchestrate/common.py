@@ -100,8 +100,13 @@ def patch_outcome(
     mode: str,
     reproduction: ReproductionResult | None,
 ) -> Outcome:
+    unchecked = fix.verification is not None and not fix.verification.baseline_usable
+    note = " [warning: regressions were not checked; the baseline suite was unreadable]"
     patch = Patch(
-        diff=fix.patch, summary=fix.summary, test_path=fix.test_path, test_files=fix.test_files
+        diff=fix.patch,
+        summary=fix.summary + (note if unchecked else ""),
+        test_path=fix.test_path,
+        test_files=fix.test_files,
     )
     trace.emit("report", "result", result={"kind": "patch", "summary": fix.summary})
     return Outcome(

@@ -97,7 +97,7 @@ def test_regressions_ignore_tests_that_already_failed():
     assert regressions(base, now) == ["c"]
     assert regressions(base, now, ignore={"c"}) == []
     gone = SuiteRun("error", {}, parsed=False)
-    assert "did not run" in regressions(base, gone)[0]
+    assert "no readable results" in regressions(base, gone)[0]
     vanished = SuiteRun("passed", {"a": "passed", "b": "failed"}, parsed=True)
     assert regressions(base, vanished) == ["c"]
 

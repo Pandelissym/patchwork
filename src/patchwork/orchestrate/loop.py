@@ -32,7 +32,9 @@ from patchwork.trace import TraceWriter
 NAME = "loop"
 
 
-def _reproduction_of(test_path: str | None, files: dict[str, str]) -> ReproductionResult | None:
+def _reproduction_of(
+    test_path: str | None, files: dict[str, str], *, proven: bool
+) -> ReproductionResult | None:
     """Describe the test the loop agent chose, in the shape the reproduction check expects."""
     if not test_path or test_path not in files:
         return None
@@ -40,7 +42,7 @@ def _reproduction_of(test_path: str | None, files: dict[str, str]) -> Reproducti
         status="submitted",
         test_path=test_path,
         files=files,
-        pre_fix_outcome="failed",  # the stage proved it by reverting the edits
+        pre_fix_outcome="failed" if proven else "not_run",  # proven by reverting the edits
         summary="written and named by the free-form loop",
     )
 
@@ -78,7 +80,7 @@ def solve_loop(
                 baseline=baseline,
             )
         partial = result.patch
-        reproduction = _reproduction_of(result.test_path, result.test_files)
+        reproduction = _reproduction_of(result.test_path, result.test_files, proven=reproduce_first)
         if result.status != "patched":
             esc = fix_escalation(result, budget, guard, test_expected=reproduce_first)
             return escalation_outcome(

@@ -58,6 +58,12 @@ class LoopDetector:
     def reset_progress(self) -> None:
         """Call at a stage boundary: the next stage gets a fresh patience window."""
         self._idle = 0
+        self._since_change.clear()
+
+    def forget(self, path: str) -> None:
+        """A file was deleted outside the tools; writing it again is not an undo."""
+        self._seen.pop(path, None)
+        self._current.pop(path, None)
 
     def observe_call(
         self, name: str, args: dict[str, Any], *, test_output: str | None = None

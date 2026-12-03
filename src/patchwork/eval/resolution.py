@@ -62,6 +62,8 @@ def reference_tests(
         except SandboxError as exc:
             return f"test_patch does not apply to the base commit: {exc}"
         before = run_suite(sb, issue.test_files_changed, timeout=timeout)
+    if not before.parsed:
+        return f"the maintainers' tests on the base commit produced no results ({before.outcome})"
     with sandboxes.open(issue.repo, issue.base_commit, snapshot) as sb:
         try:
             sb.apply_patch(issue.fix_patch)
@@ -89,8 +91,6 @@ def evaluate_patch(
     suite_timeout: float = 600.0,
 ) -> Resolution:
     """Judge ``diff`` against the issue's ground truth. Never raises for a bad patch."""
-    if not diff.strip():
-        return Resolution(evaluable=True, resolved=False, reason="no patch", applied=False)
     if not issue.test_patch.strip() or not issue.fix_patch.strip():
         return _unevaluable("the issue has no fix_patch or test_patch")
     ref = reference_tests(issue, snapshot, sandboxes, timeout=suite_timeout)
@@ -99,6 +99,15 @@ def evaluate_patch(
     f2p, p2p = ref
     if not f2p:
         return _unevaluable("no fail-to-pass tests could be identified from the real fix")
+    if not diff.strip():
+        return Resolution(
+            evaluable=True,
+            resolved=False,
+            reason="no patch",
+            applied=False,
+            n_fail_to_pass=len(f2p),
+            n_pass_to_pass=len(p2p),
+        )
 
     with sandboxes.open(issue.repo, issue.base_commit, snapshot) as sb:
         try:
@@ -113,7 +122,18 @@ def evaluate_patch(
                 n_pass_to_pass=len(p2p),
                 output=truncate(str(exc), 1500),
             )
-        sb.apply_patch(issue.test_patch)  # applied cleanly on base above; the diff is source-only
+        try:
+            sb.apply_patch(issue.test_patch)
+        except SandboxError as exc:  # the diff touched files the maintainers' tests also change
+            return Resolution(
+                evaluable=True,
+                resolved=False,
+                reason="the patch conflicts with the maintainers' test changes",
+                applied=False,
+                n_fail_to_pass=len(f2p),
+                n_pass_to_pass=len(p2p),
+                output=truncate(str(exc), 1500),
+            )
         run: SuiteRun = run_suite(sb, timeout=suite_timeout)
         repro_passed: bool | None = None
         if test_path and test_files and test_path in test_files:

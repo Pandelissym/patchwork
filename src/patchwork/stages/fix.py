@@ -73,6 +73,9 @@ class Verification(BaseModel):
     message: str = ""  # what the model is told
     test_outcome: TestOutcome = "not_run"
     regressions: list[str] = []
+    baseline_usable: bool = (
+        True  # False: the unmodified suite was unreadable, so nothing to compare
+    )
     output: str = ""  # the last test output that explains the verdict
 
 
@@ -257,7 +260,15 @@ def run_checks(
                 f"{output}"
             ),
         )
-    return Verification(ok=True, test_outcome=outcome, message="Accepted.")
+    usable = baseline.parsed and bool(baseline.results)
+    note = (
+        ""
+        if usable
+        else " Warning: the suite was unreadable before your edits; regressions were not checked."
+    )
+    return Verification(
+        ok=True, test_outcome=outcome, message="Accepted." + note, baseline_usable=usable
+    )
 
 
 def fix(
@@ -361,7 +372,6 @@ def fix(
                         summary = str(call.arguments.get("summary", ""))
                         accepted_test = path
                     else:
-                        guard.observe_terminal(call.name, call.arguments, reply)
                         guard.journal.note(f"submit_patch rejected ({verdict.rejection})")
                         guard.journal.last_test_output = (
                             verdict.output or guard.journal.last_test_output
@@ -373,6 +383,8 @@ def fix(
                                 if verdict.rejection == "regression"
                                 else "fix_failed"
                             )
+                        else:
+                            guard.observe_terminal(call.name, call.arguments, reply)
                 elif call.name == "escalate":
                     t0 = time.perf_counter()
                     reply, said = handle_escalate(call.arguments, FIX_REASONS)

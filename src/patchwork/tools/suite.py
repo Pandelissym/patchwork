@@ -2,7 +2,7 @@
 
 Used by the fix stage (did the patch break existing tests?) and by the evaluator. Results come
 from a file written by the code under test, so they are only as trustworthy as that code; see
-ADR 0012 for what that means for the evaluator.
+ADR 0013 for what that means for the evaluator.
 """
 
 from __future__ import annotations
@@ -35,9 +35,11 @@ def parse_junit(xml_text: str) -> dict[str, TestStatus]:
     """Map ``<classname>::<name>`` to passed/failed/skipped. Raises ``ValueError`` if invalid."""
     if len(xml_text) > MAX_JUNIT_BYTES:
         raise ValueError("junit file too large")
+    if "<!DOCTYPE" in xml_text or "<!ENTITY" in xml_text:
+        raise ValueError("junit xml with a DTD or entities is refused")
     try:
         root = ET.fromstring(xml_text)
-    except ET.ParseError as exc:
+    except (ET.ParseError, RecursionError) as exc:
         raise ValueError(f"invalid junit xml: {exc}") from exc
     out: dict[str, TestStatus] = {}
     for case in root.iter("testcase"):
@@ -80,17 +82,14 @@ def run_suite(
 def regressions(
     baseline: SuiteRun, current: SuiteRun, *, ignore: set[str] | None = None
 ) -> list[str]:
-    """Tests that passed before and do not pass now; plus a marker if the suite stopped running."""
+    """Tests that passed before and do not pass now, plus markers when a run is unreadable.
+
+    A suite that ran but left no readable results cannot be compared, so it is reported as a
+    regression marker instead of passing silently.
+    """
     ignore = ignore or set()
-    broken = sorted(
-        t
-        for t in baseline.passed_ids - ignore
-        if current.results.get(t, "missing") != "passed" and current.parsed
+    if not current.parsed:
+        return [f"<the suite left no readable results (outcome: {current.outcome})>"]
+    return sorted(
+        t for t in baseline.passed_ids - ignore if current.results.get(t, "missing") != "passed"
     )
-    if (
-        not current.parsed
-        and current.outcome != "passed"
-        and baseline.outcome in ("passed", "failed")
-    ):
-        broken.append(f"<the suite did not run to completion: {current.outcome}>")
-    return broken

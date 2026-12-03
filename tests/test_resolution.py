@@ -105,3 +105,17 @@ def test_broken_reference_fix_is_reported_not_raised(real_issue, snapshot, provi
     issue = real_issue(fix_patch="not a patch")
     res = evaluate_patch(diff_of(snapshot, GOOD_EDIT), issue, snapshot, provider)
     assert not res.evaluable and "real fix does not apply" in res.reason
+
+
+def test_empty_patch_on_unjudgeable_issue_is_not_evaluable(real_issue, snapshot, provider):
+    res = evaluate_patch("", real_issue(test_patch=""), snapshot, provider)
+    assert not res.evaluable
+
+
+def test_patch_conflicting_with_test_patch_is_unresolved_not_an_error(
+    real_issue, snapshot, provider
+):
+    issue = real_issue()
+    edit = {"path": "tests/test_parser.py", "old_string": "assert True", "new_string": "assert 1"}
+    res = evaluate_patch(diff_of(snapshot, edit), issue, snapshot, provider)
+    assert res.evaluable and not res.resolved and "conflicts" in res.reason

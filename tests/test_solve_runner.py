@@ -141,3 +141,21 @@ def test_aggregate_without_solves_keeps_the_schema_stable():
     assert m["fix"]["resolution_rate"] is None
     assert m["escalate"]["escalation_precision"] is None
     assert m["cost"]["usd_per_resolved"] is None
+
+
+def test_stage_errors_do_not_count_toward_escalation_precision(real_issue, env):
+    class Crashy(FsmSolver):
+        def solve(self, task, sandbox, fresh, ctx, budget):
+            raise ValueError("boom")
+
+    _, results = run(Crashy(FakeLLM([]), model="m"), [real_issue()], env)
+    esc = results["metrics"]["escalate"]
+    assert esc["n_escalations"] == 1 and esc["escalation_precision"] is None
+    assert esc["n_unevaluable"] == 1
+
+
+def test_large_partial_patches_are_kept_whole():
+    from patchwork.escalation import Journal
+
+    big = "+x\n" * 20_000
+    assert Journal().evidence(partial_patch=big, cost={}).partial_patch == big
