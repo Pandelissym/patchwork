@@ -272,6 +272,10 @@ def build_parser() -> argparse.ArgumentParser:
     view = sub.add_parser("view", help="write a self-contained HTML trace viewer for a run")
     view.add_argument("run_dir", type=Path)
     view.set_defaults(func=cmd_view)
+
+    from patchwork import cli_demo
+
+    cli_demo.register(sub)
     return parser
 
 
