@@ -7,8 +7,8 @@ import json
 import subprocess
 import time
 from collections import Counter
-from collections.abc import Callable
-from datetime import UTC, datetime
+from collections.abc import Callable, Collection
+from datetime import UTC, date, datetime
 from pathlib import Path
 from statistics import median
 from typing import Any
@@ -53,9 +53,25 @@ class IssueResult(BaseModel):
     duration_s: float = 0.0
 
 
-def select_issues(issues: list[Issue], split: str, limit: int | None) -> list[Issue]:
-    """Filter by split, then take a deterministic pseudo-random sample spread across repos."""
+def select_issues(
+    issues: list[Issue],
+    split: str,
+    limit: int | None,
+    *,
+    ids: Collection[str] | None = None,
+    created_after: date | None = None,
+) -> list[Issue]:
+    """Filter by split (and optionally ids or creation date), then take a deterministic
+    pseudo-random sample spread across repos.
+
+    ``created_after`` keeps issues opened on or after that day; it is a neutral filter and
+    takes no position on contamination (ADR 0016).
+    """
     pool = [i for i in issues if split == "all" or i.split == split]
+    if ids:
+        pool = [i for i in pool if i.id in ids]
+    if created_after is not None:
+        pool = [i for i in pool if i.created_at.date() >= created_after]
     pool.sort(key=lambda i: hashlib.sha256(i.id.encode()).hexdigest())
     return pool[:limit] if limit else pool
 
@@ -483,8 +499,10 @@ def run_eval(
     on_issue: Callable[[IssueResult], None] | None = None,
     sandboxes: SandboxProvider | None = None,
     extra_config: dict[str, Any] | None = None,
+    ids: Collection[str] | None = None,
+    created_after: date | None = None,
 ) -> Path:
-    selected = select_issues(issues, split, limit)
+    selected = select_issues(issues, split, limit, ids=ids, created_after=created_after)
     started_at = datetime.now(UTC)
     if run_id is None:
         stem = f"{started_at:%Y%m%d-%H%M%S}-{solver.name}"
@@ -506,6 +524,8 @@ def run_eval(
             "solver": solver.name,
             "split": split,
             "limit": limit,
+            "ids": sorted(ids) if ids else None,
+            "created_after": created_after.isoformat() if created_after else None,
             "git_sha": _git_sha(),
             "started_at": started_at.isoformat(timespec="seconds"),
             **(extra_config or {}),

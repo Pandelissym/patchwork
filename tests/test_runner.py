@@ -84,3 +84,16 @@ def test_back_to_back_runs_get_distinct_ids(local_remote, make_issue, tmp_path):
     cache = RepoCache(tmp_path / "cache", remote_template=str(root / "{repo}"))
     dirs = {run_eval(issues, BaselineSolver(), cache, tmp_path / "runs", split="dev") for _ in "ab"}
     assert len(dirs) == 2
+
+
+def test_select_issues_filters_by_ids_and_creation_date(make_issue):
+    from datetime import UTC, date, datetime
+
+    old = make_issue(1, "b", "f", split="dev", created_at=datetime(2024, 3, 1, tzinfo=UTC))
+    new = make_issue(2, "b", "f", split="dev", created_at=datetime(2025, 6, 1, tzinfo=UTC))
+    issues = [old, new]
+    assert [i.id for i in select_issues(issues, "dev", None, ids={new.id})] == [new.id]
+    after = select_issues(issues, "dev", None, created_after=date(2025, 1, 1))
+    assert [i.id for i in after] == [new.id]
+    same_day = select_issues(issues, "dev", None, created_after=date(2025, 6, 1))
+    assert [i.id for i in same_day] == [new.id]  # inclusive
