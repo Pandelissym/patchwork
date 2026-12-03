@@ -21,9 +21,12 @@ decision changes the [project proposal](../project-description.md), the ADR take
 | [0014](0014-evaluator-validation-controls.md) | Validate the evaluator with an oracle and no-op controls | Accepted |
 | [0015](0015-experiment-framework.md) | Experiments as declarative configs with cached, routed, budget-guarded runs | Accepted |
 | [0016](0016-contamination-of-pre-cutoff-issues.md) | How to treat issues that may predate the model's training cutoff | Proposed |
+| [0017](0017-demo-app-design-and-safety-allowlist.md) | Demo app: stdlib webhook service that only acts on an allowlisted fork | Accepted |
+| [0018](0018-github-client-and-app-authentication.md) | GitHub access is a narrow protocol; App JWT exchanged for a one-repo token | Accepted |
+| [0019](0019-write-up-and-limitations-honesty-policy.md) | The write-up reports only measured numbers and states its limits up front | Accepted |
 
 ## Adding one
 
-Copy [template.md](template.md) to the next number, e.g. `0014-short-title.md`, and add it to the
+Copy [template.md](template.md) to the next number, e.g. `0020-short-title.md`, and add it to the
 table. Don't rewrite an accepted ADR when a decision changes: write a new one and mark the old one
 `Superseded by NNNN`.

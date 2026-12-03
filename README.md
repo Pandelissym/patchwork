@@ -17,7 +17,22 @@ since and why.
 | 3 | Docker sandbox and reproduction | done ([ADR 0006](docs/adr/0006-docker-sandbox-and-environment-images.md), [0007](docs/adr/0007-reproduction-check.md), [0008](docs/adr/0008-anthropic-adapter-and-cost-accounting.md)) |
 | 4 | Fixing, escalation, budgets | done ([ADR 0010](docs/adr/0010-budgets-loop-detection-and-tool-errors.md), [0011](docs/adr/0011-escalation-rules-and-precision.md), [0012](docs/adr/0012-orchestrator-variants.md), [0013](docs/adr/0013-resolution-evaluator.md)) |
 | 5 | Experiments | done: tooling and evaluator validation ([ADR 0014](docs/adr/0014-evaluator-validation-controls.md), [0015](docs/adr/0015-experiment-framework.md), [0016](docs/adr/0016-contamination-of-pre-cutoff-issues.md), proposed); the paid runs are yours to execute |
-| 6 | Demo app and write-up | planned |
+| 6 | Demo app, write-up, dataset docs | code and docs done; the live demo, video and results are manual ([ADR 0017](docs/adr/0017-demo-app-design-and-safety-allowlist.md), [0018](docs/adr/0018-github-client-and-app-authentication.md), [0019](docs/adr/0019-write-up-and-limitations-honesty-policy.md)) |
+
+## Demo
+
+A GitHub App on a fork turns a labelled issue into a draft PR or an escalation comment. It acts
+only on repositories you allowlist, starts in dry-run mode, never merges, and keeps all keys out of
+the sandbox. Setup, configuration and replaying historical issues are in [docs/demo.md](docs/demo.md);
+the threat model is in [SECURITY.md](SECURITY.md). The write-up skeleton is
+[docs/writeup.md](docs/writeup.md) (results are placeholders until runs exist), the dataset is
+described in [docs/dataset.md](docs/dataset.md) (`patchwork export-dataset`), and the video outline
+is [docs/demo-video-script.md](docs/demo-video-script.md). See [CONTRIBUTING.md](CONTRIBUTING.md).
+
+```sh
+uv run patchwork serve                                   # webhook service, dry-run by default
+uv run patchwork replay-issue <issue-id> --fork you/repo # prints the plan; --apply writes
+```
 
 ## Setup
 
