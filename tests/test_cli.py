@@ -179,3 +179,10 @@ def test_agent_loop_options_and_test_split_guard(tmp_path, capsys):
     args = ["--data", str(tmp_path), "eval", "--solver", "agent-loop", "--split", "test"]
     assert main(args) == 2
     assert "--milestone" in capsys.readouterr().err  # held out, whatever the solver
+
+
+def test_oracle_is_gated_on_the_test_split(tmp_path, capsys):
+    write_issues(tmp_path / "issues" / "x.jsonl", [_issue_stub()])
+    args = ["--data", str(tmp_path), "eval", "--solver", "oracle", "--split", "test"]
+    assert main(args) == 2
+    assert "--milestone" in capsys.readouterr().err

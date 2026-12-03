@@ -2,6 +2,7 @@
 
 from patchwork.eval.agent import AgentSolver, FsmSolver, LoopSolver
 from patchwork.eval.baselines import BaselineSolver
+from patchwork.eval.oracle import NoopSolver, OracleSolver
 from patchwork.eval.repro_check import ReproCheck, check_reproduction
 from patchwork.eval.resolution import Resolution, evaluate_patch
 from patchwork.eval.runner import run_eval
@@ -20,6 +21,8 @@ __all__ = [
     "BaselineSolver",
     "FsmSolver",
     "LoopSolver",
+    "NoopSolver",
+    "OracleSolver",
     "ReproCheck",
     "Reproducer",
     "Resolution",

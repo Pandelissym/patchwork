@@ -6,7 +6,7 @@ import argparse
 import json
 import sys
 import tomllib
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 
 from patchwork.dataset import assign_split, load_issues, read_issues, write_issues
@@ -104,11 +104,26 @@ def build_agent(args: argparse.Namespace):
     return solver, DockerSandboxProvider()
 
 
+CONTROL_SOLVERS = ("oracle", "noop", "noop-empty")
+
+
+def build_control(name: str, issues):
+    """The evaluator-side control solvers (ADR 0014). They read ground truth; never agents."""
+    from patchwork.eval import NoopSolver, OracleSolver
+
+    if name == "oracle":
+        return OracleSolver(issues)
+    return NoopSolver(issues, empty=name == "noop-empty")
+
+
 def _outcome_status(row) -> str:
     out = row.outcome
     if out.kind == "patch":
         res = row.resolution
-        verdict = "resolved" if res and res.resolved else "unresolved" if res else "unjudged"
+        if not res or not res.evaluable:
+            verdict = "unjudged"
+        else:
+            verdict = "resolved" if res.resolved else "unresolved"
         return f"patch {verdict}"
     return f"escalated ({out.escalation.reason})"
 
@@ -127,7 +142,16 @@ def cmd_eval(args: argparse.Namespace) -> int:
         print(f"No issues in {args.data / 'issues'}; run `patchwork mine` first.", file=sys.stderr)
         return 2
     sandboxes, extra_config = None, {}
-    if args.solver != "baseline":
+    if args.solver in CONTROL_SOLVERS:
+        from patchwork.sandbox import DockerSandboxProvider, docker_available
+
+        if not docker_available():
+            print(
+                "The Docker daemon is not reachable; the evaluator runs in Docker.", file=sys.stderr
+            )
+            return 2
+        solver, sandboxes = build_control(args.solver, issues), DockerSandboxProvider()
+    elif args.solver != "baseline":
         try:
             solver, sandboxes = build_agent(args)
         except SetupError as exc:
@@ -173,6 +197,8 @@ def cmd_eval(args: argparse.Namespace) -> int:
         args.runs,
         split=args.split,
         limit=args.limit,
+        ids=args.ids,
+        created_after=args.created_after,
         on_issue=progress,
         sandboxes=sandboxes,
         extra_config=extra_config,
@@ -228,11 +254,13 @@ def build_parser() -> argparse.ArgumentParser:
     ev.add_argument(
         "--solver",
         default="baseline",
-        choices=["baseline", "agent", "agent-fsm", "agent-loop"],
+        choices=["baseline", "agent", "agent-fsm", "agent-loop", *CONTROL_SOLVERS],
         help="baseline: free BM25 ranking; agent: LLM reproduce stage only; agent-fsm: "
         "reproduce -> fix -> verify -> report state machine; agent-loop: one free-form "
         "tool-calling loop. The agent solvers run in Docker, cost money and need "
-        "ANTHROPIC_API_KEY.",
+        "ANTHROPIC_API_KEY. oracle, noop and noop-empty are free evaluator-side "
+        "controls (oracle submits the real fix; the others submit nothing useful) that check "
+        "the evaluator itself; they are not agents.",
     )
     ev.add_argument(
         "--mode",
@@ -261,6 +289,13 @@ def build_parser() -> argparse.ArgumentParser:
     )
     ev.add_argument("--split", default="dev", choices=["dev", "test", "all"])
     ev.add_argument("--limit", type=int, help="only run the first N selected issues")
+    ev.add_argument("--issue", nargs="+", dest="ids", help="only these issue ids")
+    ev.add_argument(
+        "--created-after",
+        type=date.fromisoformat,
+        metavar="YYYY-MM-DD",
+        help="only issues opened on or after this date (neutral filter, ADR 0016)",
+    )
     ev.add_argument("--runs", type=Path, default=DEFAULT_RUNS, help="output directory")
     ev.add_argument("--milestone", action="store_true", help="allow the held-out test split")
     ev.set_defaults(func=cmd_eval)
