@@ -17,7 +17,7 @@ from pathlib import Path
 from patchwork.sandbox.base import SandboxError
 from patchwork.sandbox.docker import DEFAULT_LIMITS, DockerCli, DockerSandbox, Limits, run_docker
 
-RECIPE_VERSION = "1"  # bump when the Dockerfile template or install plan changes
+RECIPE_VERSION = "2"  # bump when the Dockerfile template or install plan changes
 DEFAULT_PYTHON = "3.12"
 TEST_GROUP_NAMES = ("tests", "test", "testing", "dev")
 REQUIREMENT_FILES = (
@@ -88,7 +88,7 @@ ENV SETUPTOOLS_SCM_PRETEND_VERSION=0.0.0 \\
     PIP_NO_CACHE_DIR=1 \\
     PYTHONUNBUFFERED=1
 RUN apt-get update \\
-    && apt-get install -y --no-install-recommends git ripgrep \\
+    && apt-get install -y --no-install-recommends git ripgrep less \\
     && rm -rf /var/lib/apt/lists/*
 RUN useradd --create-home --uid 1000 sandbox && mkdir /workspace
 COPY repo/ /workspace/
