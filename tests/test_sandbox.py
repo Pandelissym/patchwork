@@ -282,3 +282,9 @@ def test_env_builder_reports_build_failure(snapshot):
 
     with pytest.raises(SandboxError, match="no matching distribution"):
         EnvBuilder(cli=Cli()).ensure_image("acme/widgets", "abc", snapshot)
+
+
+def test_docker_pytest_ignores_repo_warning_filters_and_image_has_less(snapshot):
+    sb = DockerSandbox("img", snapshot, cli=FakeCli())
+    assert sb.pytest_command[-2:] == ["-p", "no:warnings"]
+    assert " less" in render_dockerfile(plan_install(Path("/nonexistent")), "3.12")
