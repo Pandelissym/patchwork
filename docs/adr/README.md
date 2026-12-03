@@ -10,6 +10,7 @@ decision changes the [project proposal](../project-description.md), the ADR take
 | [0003](0003-provider-agnostic-llm-interface.md) | Provider-agnostic LLM interface | Accepted |
 | [0004](0004-drop-the-triage-stage.md) | Drop the triage stage | Accepted |
 | [0005](0005-localization-inside-the-agent-loop.md) | Localization is part of the agent loop, not a stage | Accepted |
+| [0006](0006-static-trace-viewer.md) | Static, self-contained HTML trace viewer | Accepted |
 
 ## Adding one
 
