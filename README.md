@@ -66,6 +66,11 @@ Each run writes `runs/<run-id>/`:
 - `traces/<issue>.jsonl`: one structured event per step (stage, model, tool call, tokens, cost,
   duration)
 
+To browse a run, `uv run patchwork view runs/<run-id>` writes `runs/<run-id>/viewer.html`, one
+self-contained file (no server or network) with the run overview, a per-issue timeline by stage,
+diffs, test output and token, cost and duration totals. Open it in a browser
+([ADR 0009](docs/adr/0009-static-trace-viewer.md)).
+
 Agents only ever see the issue text and a snapshot of the repo at `base_commit`. The snapshot is a
 `git archive` export, so there is no history through which the real fix could leak
 ([ADR 0002](docs/adr/0002-history-free-repo-snapshots.md)).

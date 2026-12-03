@@ -1,0 +1,489 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>__PATCHWORK_TITLE__</title>
+<style>
+:root {
+  --bg: #fafaf9; --surface: #ffffff; --text: #1c1917; --muted: #57534e; --border: #d6d3d1;
+  --accent: #1d4ed8; --focus: #1d4ed8;
+  --add-bg: #dcfce7; --add-fg: #14532d; --del-bg: #fee2e2; --del-fg: #7f1d1d;
+  --hunk-bg: #e0e7ff; --hunk-fg: #312e81; --code-bg: #f5f5f4;
+  --ok: #166534; --bad: #b91c1c; --warn: #92400e;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0c0a09; --surface: #1c1917; --text: #f5f5f4; --muted: #a8a29e; --border: #44403c;
+    --accent: #93c5fd; --focus: #93c5fd;
+    --add-bg: #052e16; --add-fg: #bbf7d0; --del-bg: #450a0a; --del-fg: #fecaca;
+    --hunk-bg: #1e1b4b; --hunk-fg: #c7d2fe; --code-bg: #141210;
+    --ok: #86efac; --bad: #fca5a5; --warn: #fcd34d;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text);
+  font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+a { color: var(--accent); }
+:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+.skip { position: absolute; left: -999px; top: 0; background: var(--surface); padding: .5rem; }
+.skip:focus { left: 0; z-index: 10; }
+header.top { padding: .75rem 1.25rem; border-bottom: 1px solid var(--border); background: var(--surface); }
+header.top .brand { font-weight: 700; }
+main { max-width: 1200px; margin: 0 auto; padding: 1rem 1.25rem 4rem; }
+h1 { font-size: 1.4rem; margin: .5rem 0; overflow-wrap: anywhere; }
+h2 { font-size: 1.1rem; margin: 1.75rem 0 .5rem; }
+h3 { font-size: 1rem; margin: 1.25rem 0 .4rem; }
+.muted { color: var(--muted); }
+code, pre, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; }
+dl.kv { display: grid; grid-template-columns: max-content 1fr; gap: .15rem 1rem; margin: 0; }
+dl.kv dt { color: var(--muted); } dl.kv dd { margin: 0; overflow-wrap: anywhere; }
+.cards { display: flex; flex-wrap: wrap; gap: .6rem; }
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: .5rem .8rem; min-width: 9rem; }
+.card .label { color: var(--muted); font-size: 12px; } .card .value { font-size: 1.25rem; font-weight: 600; }
+.banner { border: 1px solid var(--warn); color: var(--warn); border-radius: 6px; padding: .5rem .8rem; margin: .75rem 0; }
+.banner ul { margin: .25rem 0 0; padding-left: 1.2rem; }
+.controls { display: flex; flex-wrap: wrap; gap: .75rem; align-items: end; margin: .5rem 0; }
+.controls label { display: flex; flex-direction: column; font-size: 12px; color: var(--muted); }
+input, select, button { font: inherit; color: var(--text); background: var(--surface);
+  border: 1px solid var(--border); border-radius: 4px; padding: .3rem .5rem; }
+button { cursor: pointer; }
+.tablewrap { overflow-x: auto; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); }
+table { border-collapse: collapse; width: 100%; }
+th, td { text-align: left; padding: .4rem .7rem; border-bottom: 1px solid var(--border); vertical-align: top; }
+tr:last-child td { border-bottom: 0; }
+td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+th button { all: unset; cursor: pointer; font-weight: 600; display: inline-flex; gap: .3rem; padding: 0 .1rem; }
+th button:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+.badge { display: inline-block; padding: 0 .45rem; border-radius: 999px; border: 1px solid var(--border);
+  font-size: 12px; white-space: nowrap; }
+.badge.ok, .out-hit { color: var(--ok); border-color: var(--ok); }
+.badge.bad, .out-error, .out-miss { color: var(--bad); border-color: var(--bad); }
+.badge.stage { color: var(--accent); border-color: var(--accent); }
+.out-hit, .out-error, .out-miss { display: inline-block; padding: 0 .45rem; border: 1px solid; border-radius: 999px; font-size: 12px; }
+.out-hit::before { content: "\2713\00a0"; } .out-error::before { content: "!\00a0"; } .out-miss::before { content: "\2717\00a0"; }
+.toolbar { display: flex; gap: .5rem; margin: .5rem 0; }
+.stage-sec { margin-top: 1rem; }
+.events { list-style: none; margin: 0; padding: 0; border-left: 2px solid var(--border); margin-left: .4rem; }
+.events > li { margin: .4rem 0 .4rem .8rem; }
+details.ev { background: var(--surface); border: 1px solid var(--border); border-radius: 6px; }
+details.ev.is-error { border-color: var(--bad); }
+details.ev > summary { cursor: pointer; padding: .4rem .7rem; display: flex; flex-wrap: wrap; gap: .5rem; align-items: baseline; list-style: none; }
+details.ev > summary::-webkit-details-marker { display: none; }
+details.ev > summary::before { content: "\25B8"; color: var(--muted); }
+details.ev[open] > summary::before { content: "\25BE"; }
+details.ev > summary .meta { margin-left: auto; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+details.ev > summary .preview { color: var(--muted); overflow-wrap: anywhere; }
+.ev-body { padding: .4rem .9rem .8rem; border-top: 1px solid var(--border); }
+.field { margin: .5rem 0; }
+.field > .fname { font-size: 12px; font-weight: 600; color: var(--muted); }
+.nested { margin-left: .8rem; padding-left: .7rem; border-left: 2px solid var(--border); }
+pre.block { margin: .2rem 0; padding: .5rem .7rem; background: var(--code-bg); border: 1px solid var(--border);
+  border-radius: 4px; overflow: auto; max-height: 28rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+pre.diff, pre.test { white-space: pre; overflow-wrap: normal; }
+pre.diff span { display: block; padding: 0 .3rem; }
+.d-add { background: var(--add-bg); color: var(--add-fg); }
+.d-del { background: var(--del-bg); color: var(--del-fg); }
+.d-hunk { background: var(--hunk-bg); color: var(--hunk-fg); }
+.d-meta { color: var(--muted); font-weight: 600; }
+pre.test span { display: block; }
+.t-fail { color: var(--bad); font-weight: 600; } .t-pass { color: var(--ok); }
+.kind-error .badge { color: var(--bad); border-color: var(--bad); }
+.hidden { display: none; }
+@media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto !important; } }
+</style>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top"><span class="brand">patchwork</span> <span class="muted">trace viewer</span></header>
+<main id="main" tabindex="-1"><p>Loading...</p></main>
+<noscript><p>This viewer needs JavaScript.</p></noscript>
+<script type="application/json" id="run-data">__PATCHWORK_DATA__</script>
+<script>
+"use strict";
+(function () {
+  var DATA = JSON.parse(document.getElementById("run-data").textContent);
+  var RESULTS = DATA.results, TRACES = DATA.traces || {}, WARNINGS = DATA.warnings || [];
+  var MAIN = document.getElementById("main");
+
+  // ---- DOM helpers: everything is built with createElement/textContent, text only, no markup injection ----
+  function el(tag, props, children) {
+    var n = document.createElement(tag);
+    if (props) for (var k in props) {
+      if (k === "class") n.className = props[k];
+      else if (k === "text") n.textContent = props[k];
+      else if (k.slice(0, 2) === "on") n.addEventListener(k.slice(2), props[k]);
+      else n.setAttribute(k, props[k]);
+    }
+    (children || []).forEach(function (c) { if (c != null) n.appendChild(typeof c === "string" ? document.createTextNode(c) : c); });
+    return n;
+  }
+  function fmtNum(n) { return n == null ? "-" : Number(n).toLocaleString(); }
+  function fmtCost(n) { return n == null ? "-" : "$" + Number(n).toFixed(n >= 1 ? 2 : 4); }
+  function fmtMs(ms) {
+    if (ms == null) return "-";
+    if (ms < 1000) return Math.round(ms) + " ms";
+    var s = ms / 1000;
+    return s < 60 ? s.toFixed(1) + " s" : Math.floor(s / 60) + "m " + Math.round(s % 60) + "s";
+  }
+  function scalar(v) {
+    if (v == null) return "-";
+    if (typeof v === "object") return JSON.stringify(v);
+    return String(v);
+  }
+  function isNum(v) { return typeof v === "number" && isFinite(v); }
+  function sum(events, key) {
+    var t = null;
+    events.forEach(function (e) { if (isNum(e[key])) t = (t || 0) + e[key]; });
+    return t;
+  }
+
+  // ---- classification of values ----
+  var DIFF_RE = /^(diff --git |--- .+\n\+\+\+ |@@ -\d+(,\d+)? \+\d+(,\d+)? @@)/m;
+  function looksLikeDiff(s) { return s.length > 12 && DIFF_RE.test(s); }
+  var TEST_KEY_RE = /(stdout|stderr|output|test|pytest|log)/i;
+  var TEST_TEXT_RE = /(^={3,} .*(test session starts|FAILURES|short test summary|passed|failed).*={3,}$|^(PASSED|FAILED|ERROR) |^(FAILED|ERROR) \S+::|^\S+::\S+ (PASSED|FAILED))/m;
+  function looksLikeTest(key, s) { return s.indexOf("\n") >= 0 && (TEST_TEXT_RE.test(s) || (TEST_KEY_RE.test(key || "") && /\b(passed|failed|error)/i.test(s))); }
+
+  function lineBlock(cls, s, classify) {
+    var pre = el("pre", { class: "block " + cls, tabindex: "0" });
+    s.split("\n").forEach(function (line) {
+      pre.appendChild(el("span", { class: classify(line), text: line === "" ? " " : line }));
+    });
+    return pre;
+  }
+  function diffClass(line) {
+    if (/^(\+\+\+|---) /.test(line) || /^(diff --git|index |new file|deleted file|similarity|rename )/.test(line)) return "d-meta";
+    if (line.charAt(0) === "@") return "d-hunk";
+    if (line.charAt(0) === "+") return "d-add";
+    if (line.charAt(0) === "-") return "d-del";
+    return "";
+  }
+  function testClass(line) {
+    if (/\b(FAILED|ERROR|Traceback|AssertionError)\b|^E\s|^_{3,} /.test(line)) return "t-fail";
+    if (/\b(PASSED)\b|\d+ passed/.test(line) && !/failed/.test(line)) return "t-pass";
+    return "";
+  }
+
+  var LIMIT = 20000;
+  function renderString(key, s) {
+    var wrap = el("div");
+    function paint(text) {
+      wrap.textContent = "";
+      var block;
+      if (looksLikeDiff(text)) block = lineBlock("diff", text, diffClass);
+      else if (looksLikeTest(key, text)) block = lineBlock("test", text, testClass);
+      else block = el("pre", { class: "block", tabindex: "0", text: text });
+      if (looksLikeDiff(text)) block.setAttribute("aria-label", "Diff");
+      wrap.appendChild(block);
+      if (text.length < s.length) {
+        wrap.appendChild(el("button", { type: "button", text: "Show all " + fmtNum(s.length) + " characters",
+          onclick: function () { paint(s); block.focus(); } }));
+      }
+    }
+    paint(s.length > LIMIT ? s.slice(0, LIMIT) : s);
+    return wrap;
+  }
+
+  // Recursively render any JSON value; unknown shapes fall through to generic rendering.
+  function renderValue(key, v, depth) {
+    if (v == null) return el("span", { class: "muted", text: "null" });
+    if (typeof v === "string") return renderString(key, v);
+    if (typeof v !== "object") return el("code", { text: String(v) });
+    if (depth > 8) return el("pre", { class: "block", text: JSON.stringify(v, null, 2) });
+    var box = el("div", { class: "nested" });
+    var entries = Array.isArray(v) ? v.map(function (x, i) { return [String(i), x]; }) : Object.keys(v).map(function (k) { return [k, v[k]]; });
+    if (!entries.length) return el("code", { text: Array.isArray(v) ? "[]" : "{}" });
+    entries.forEach(function (p) {
+      box.appendChild(field(p[0], p[1], depth + 1, key));
+    });
+    return box;
+  }
+  function field(name, value, depth, parentKey) {
+    var inline = value == null || typeof value !== "object" && !(typeof value === "string" && (value.indexOf("\n") >= 0 || value.length > 100));
+    var f = el("div", { class: "field" });
+    if (inline) {
+      f.appendChild(el("span", { class: "fname", text: name + ": " }));
+      f.appendChild(el("code", { text: scalar(value) }));
+    } else {
+      f.appendChild(el("div", { class: "fname", text: name }));
+      f.appendChild(renderValue(typeof parentKey === "string" && /^\d+$/.test(name) ? parentKey : name, value, depth || 0));
+    }
+    return f;
+  }
+
+  // ---- events ----
+  var CORE = ["run_id", "issue_id", "stage", "step", "kind", "ts", "model", "settings", "prompt", "response",
+    "tool", "args", "result", "tokens_in", "tokens_out", "cost_usd", "duration_ms"];
+  var BODY_ORDER = ["settings", "prompt", "response", "args", "result"];
+
+  function preview(e) {
+    var v = e.tool ? e.tool : e.model ? e.model : "";
+    if (e.kind === "error" && typeof e.result === "string") v = e.result;
+    return String(v).slice(0, 140);
+  }
+  function eventNode(e, open) {
+    var d = el("details", { class: "ev kind-" + String(e.kind).replace(/[^a-z0-9_-]/gi, "") + (e.kind === "error" ? " is-error" : "") });
+    if (open) d.open = true;
+    var meta = [];
+    if (isNum(e.tokens_in) || isNum(e.tokens_out)) meta.push(fmtNum(e.tokens_in || 0) + " in / " + fmtNum(e.tokens_out || 0) + " out");
+    if (isNum(e.cost_usd)) meta.push(fmtCost(e.cost_usd));
+    if (isNum(e.duration_ms)) meta.push(fmtMs(e.duration_ms));
+    d.appendChild(el("summary", null, [
+      el("span", { class: "mono muted", text: "#" + scalar(e.step) }),
+      el("span", { class: "badge" + (e.kind === "error" ? " bad" : ""), text: scalar(e.kind) }),
+      el("span", { class: "preview", text: preview(e) }),
+      el("span", { class: "meta", text: meta.join(" · ") })
+    ]));
+    var body = el("div", { class: "ev-body" });
+    if (e.ts) body.appendChild(field("ts", e.ts, 0));
+    ["model", "tool"].forEach(function (k) { if (e[k] != null) body.appendChild(field(k, e[k], 0)); });
+    BODY_ORDER.forEach(function (k) { if (e[k] != null) body.appendChild(field(k, e[k], 0)); });
+    Object.keys(e).forEach(function (k) {
+      if (CORE.indexOf(k) < 0 && e[k] != null) body.appendChild(field(k, e[k], 0));
+    });
+    d.appendChild(body);
+    return d;
+  }
+
+  function stageSummary(events) {
+    var stages = [], by = {};
+    events.forEach(function (e) {
+      var s = e.stage == null ? "(none)" : String(e.stage);
+      if (!by[s]) { by[s] = []; stages.push(s); }
+      by[s].push(e);
+    });
+    return stages.map(function (s) {
+      var evs = by[s];
+      var end = evs.filter(function (e) { return e.kind === "stage_end" && isNum(e.duration_ms); })[0];
+      var dur = end ? end.duration_ms : sum(evs, "duration_ms");
+      return { name: s, events: evs, tin: sum(evs, "tokens_in"), tout: sum(evs, "tokens_out"),
+        cost: sum(evs, "cost_usd"), dur: dur, errors: evs.filter(function (e) { return e.kind === "error"; }).length };
+    });
+  }
+
+  // ---- derived per-issue facts ----
+  function outcome(row) {
+    if (row.errors && Object.keys(row.errors).length) return "error";
+    var h = row.hits && row.hits["@5"];
+    if (h === true) return "hit";
+    if (h === false) return "miss";
+    return "n/a";
+  }
+  function outcomeNode(o) {
+    return o === "n/a" ? el("span", { class: "muted", text: "n/a" }) : el("span", { class: "out-" + o, text: o === "hit" ? "hit@5" : o === "miss" ? "miss@5" : "error" });
+  }
+  function issueStats(row) {
+    var evs = TRACES[row.id] || [];
+    return { outcome: outcome(row), cost: sum(evs, "cost_usd"), tokens: (sum(evs, "tokens_in") || 0) + (sum(evs, "tokens_out") || 0) || null,
+      duration: isNum(row.duration_s) ? row.duration_s * 1000 : null, events: evs.length };
+  }
+
+  // ---- views ----
+  function banner(ws) {
+    return el("div", { class: "banner", role: "status" }, [
+      el("strong", { text: ws.length + " warning" + (ws.length > 1 ? "s" : "") + " while loading" }),
+      el("ul", null, ws.map(function (w) { return el("li", { text: w }); }))
+    ]);
+  }
+  function flatten(obj, prefix, out) {
+    Object.keys(obj || {}).forEach(function (k) {
+      var v = obj[k], name = prefix ? prefix + "." + k : k;
+      if (v && typeof v === "object" && !Array.isArray(v)) flatten(v, name, out);
+      else out.push([name, v]);
+    });
+    return out;
+  }
+  function fmtMetric(name, v) {
+    if (v == null) return "n/a";
+    if (typeof v === "number") {
+      if (/(recall|rate|precision|accuracy)/i.test(name)) return (v * 100).toFixed(1) + "%";
+      return /usd/i.test(name) ? fmtCost(v) : String(Math.round(v * 10000) / 10000);
+    }
+    return scalar(v);
+  }
+
+  var sortState = { key: "id", dir: 1 }, filterText = "", filterOutcome = "all";
+
+  function overview() {
+    var root = el("div");
+    root.appendChild(el("h1", { id: "view-title", tabindex: "-1", text: "Run " + RESULTS.run_id }));
+    if (WARNINGS.length) root.appendChild(banner(WARNINGS));
+
+    root.appendChild(el("h2", { text: "Config" }));
+    var dl = el("dl", { class: "kv" });
+    flatten(RESULTS.config, "", []).forEach(function (p) {
+      dl.appendChild(el("dt", { text: p[0] })); dl.appendChild(el("dd", { text: scalar(p[1]) }));
+    });
+    root.appendChild(dl);
+
+    root.appendChild(el("h2", { text: "Metrics" }));
+    var cards = el("div", { class: "cards" });
+    flatten(RESULTS.metrics, "", []).forEach(function (p) {
+      cards.appendChild(el("div", { class: "card" }, [el("div", { class: "label", text: p[0] }), el("div", { class: "value", text: fmtMetric(p[0], p[1]) })]));
+    });
+    root.appendChild(cards);
+
+    root.appendChild(el("h2", { text: "Issues" }));
+    var rows = RESULTS.issues;
+    var tbody = el("tbody"), count = el("span", { class: "muted", role: "status" });
+    var COLS = [["id", "Issue", false], ["repo", "Repo", false], ["split", "Split", false], ["outcome", "Outcome", false],
+      ["cost", "Cost", true], ["tokens", "Tokens", true], ["duration", "Duration", true], ["events", "Events", true]];
+    var heads = {};
+
+    function value(row, key) {
+      var s = cache[row.id] || issueStats(row);
+      return key in s ? s[key] : row[key];
+    }
+    function draw() {
+      var q = filterText.toLowerCase();
+      var cache = {};
+      rows.forEach(function (r) { cache[r.id] = issueStats(r); });
+      var shown = rows.filter(function (r) {
+        if (filterOutcome !== "all" && outcome(r) !== filterOutcome) return false;
+        return !q || (r.id + " " + r.repo + " " + (Array.isArray(r.gold_files) ? r.gold_files : []).join(" ")).toLowerCase().indexOf(q) >= 0;
+      });
+      shown.sort(function (a, b) {
+        var x = value(a, sortState.key), y = value(b, sortState.key);
+        if (x == null && y == null) return 0;
+        if (x == null) return 1; if (y == null) return -1;   // empties last either direction
+        return (x < y ? -1 : x > y ? 1 : 0) * sortState.dir;
+      });
+      tbody.textContent = "";
+      shown.forEach(function (r) {
+        var s = issueStats(r);
+        tbody.appendChild(el("tr", null, [
+          el("td", null, [el("a", { href: "#/issue/" + encodeURIComponent(r.id), text: r.id })]),
+          el("td", { text: scalar(r.repo) }), el("td", { text: scalar(r.split) }),
+          el("td", null, [outcomeNode(s.outcome)]),
+          el("td", { class: "num", text: fmtCost(s.cost) }), el("td", { class: "num", text: fmtNum(s.tokens) }),
+          el("td", { class: "num", text: fmtMs(s.duration) }), el("td", { class: "num", text: fmtNum(s.events) })
+        ]));
+      });
+      if (!shown.length) tbody.appendChild(el("tr", null, [el("td", { colspan: String(COLS.length), class: "muted", text: "No issues match." })]));
+      count.textContent = "Showing " + shown.length + " of " + rows.length;
+      COLS.forEach(function (c) {
+        heads[c[0]].th.setAttribute("aria-sort", sortState.key === c[0] ? (sortState.dir > 0 ? "ascending" : "descending") : "none");
+        heads[c[0]].ind.textContent = sortState.key === c[0] ? (sortState.dir > 0 ? "▲" : "▼") : "";
+      });
+    }
+
+    var search = el("input", { type: "search", id: "f-text", oninput: function () { filterText = search.value; draw(); } });
+    search.value = filterText;
+    var sel = el("select", { id: "f-out", onchange: function () { filterOutcome = sel.value; draw(); } },
+      ["all", "hit", "miss", "error", "n/a"].map(function (o) { return el("option", { value: o, text: o === "all" ? "All outcomes" : o }); }));
+    sel.value = filterOutcome;
+    root.appendChild(el("div", { class: "controls" }, [
+      el("label", { for: "f-text" }, ["Filter by id, repo or file", search]),
+      el("label", { for: "f-out" }, ["Outcome", sel]), count
+    ]));
+
+    var trh = el("tr");
+    COLS.forEach(function (c) {
+      var ind = el("span", { "aria-hidden": "true" });
+      var btn = el("button", { type: "button", onclick: function () {
+        sortState = { key: c[0], dir: sortState.key === c[0] ? -sortState.dir : 1 }; draw();
+      } }, [c[1], ind]);
+      var th = el("th", { scope: "col", class: c[2] ? "num" : "" }, [btn]);
+      heads[c[0]] = { th: th, ind: ind };
+      trh.appendChild(th);
+    });
+    root.appendChild(el("div", { class: "tablewrap" }, [el("table", null, [
+      el("caption", { class: "hidden", text: "Issues in this run" }), el("thead", null, [trh]), tbody])]));
+    draw();
+    return root;
+  }
+
+  function issueView(id) {
+    var root = el("div");
+    var row = RESULTS.issues.filter(function (r) { return r.id === id; })[0];
+    root.appendChild(el("p", null, [el("a", { href: "#/", text: "← All issues" })]));
+    if (!row) {
+      root.appendChild(el("h1", { id: "view-title", tabindex: "-1", text: "Unknown issue" }));
+      root.appendChild(el("p", { text: "No issue with id " + id + " in this run." }));
+      return root;
+    }
+    var evs = TRACES[id] || [];
+    root.appendChild(el("h1", { id: "view-title", tabindex: "-1", text: id }));
+    var mine = WARNINGS.filter(function (w) { return w.indexOf(id + ":") === 0 || w.indexOf(id + ".jsonl") === 0; });
+    if (mine.length) root.appendChild(banner(mine));
+
+    var dl = el("dl", { class: "kv" });
+    function kv(k, v) { dl.appendChild(el("dt", { text: k })); dl.appendChild(el("dd", null, [v])); }
+    kv("Outcome", outcomeNode(outcome(row)));
+    kv("Repo / split", document.createTextNode(scalar(row.repo) + " / " + scalar(row.split)));
+    Object.keys(row).forEach(function (k) {
+      if (["id", "repo", "split"].indexOf(k) >= 0 || row[k] == null) return;
+      var v = row[k];
+      kv(k, document.createTextNode(Array.isArray(v) ? (v.join(", ") || "(none)") : typeof v === "object" ? JSON.stringify(v) : String(v)));
+    });
+    root.appendChild(dl);
+
+    var stages = stageSummary(evs);
+    root.appendChild(el("h2", { text: "Totals by stage" }));
+    if (!stages.length) {
+      root.appendChild(el("p", { class: "muted", text: "No trace events recorded for this issue." }));
+      return root;
+    }
+    var tb = el("tbody");
+    stages.forEach(function (s) {
+      tb.appendChild(el("tr", null, [el("td", { text: s.name }), el("td", { class: "num", text: String(s.events.length) }),
+        el("td", { class: "num", text: fmtNum(s.tin) }), el("td", { class: "num", text: fmtNum(s.tout) }),
+        el("td", { class: "num", text: fmtCost(s.cost) }), el("td", { class: "num", text: fmtMs(s.dur) }),
+        el("td", { class: "num", text: String(s.errors) })]));
+    });
+    tb.appendChild(el("tr", null, [el("th", { scope: "row", text: "Total" }), el("td", { class: "num", text: String(evs.length) }),
+      el("td", { class: "num", text: fmtNum(sum(evs, "tokens_in")) }), el("td", { class: "num", text: fmtNum(sum(evs, "tokens_out")) }),
+      el("td", { class: "num", text: fmtCost(sum(evs, "cost_usd")) }),
+      el("td", { class: "num", text: fmtMs(stages.reduce(function (a, s) { return a + (s.dur || 0); }, 0)) }),
+      el("td", { class: "num", text: String(stages.reduce(function (a, s) { return a + s.errors; }, 0)) })]));
+    function th(t, num) { return el("th", { scope: "col", class: num ? "num" : "", text: t }); }
+    root.appendChild(el("div", { class: "tablewrap" }, [el("table", null, [
+      el("caption", { class: "hidden", text: "Totals by stage" }),
+      el("thead", null, [el("tr", null, [th("Stage"), th("Events", 1), th("Tokens in", 1), th("Tokens out", 1), th("Cost", 1), th("Duration", 1), th("Errors", 1)])]), tb])]));
+
+    root.appendChild(el("h2", { text: "Timeline" }));
+    var all = [];
+    root.appendChild(el("div", { class: "toolbar" }, [
+      el("button", { type: "button", text: "Expand all", onclick: function () { all.forEach(function (d) { d.open = true; }); } }),
+      el("button", { type: "button", text: "Collapse all", onclick: function () { all.forEach(function (d) { d.open = false; }); } })
+    ]));
+    stages.forEach(function (s, i) {
+      var sec = el("section", { class: "stage-sec", "aria-labelledby": "stage-" + i });
+      sec.appendChild(el("h3", { id: "stage-" + i }, [el("span", { class: "badge stage", text: s.name }), " ",
+        el("span", { class: "muted", text: s.events.length + " events" })]));
+      var ol = el("ol", { class: "events" });
+      s.events.forEach(function (e) {
+        var n = eventNode(e, e.kind === "error");
+        all.push(n);
+        ol.appendChild(el("li", null, [n]));
+      });
+      sec.appendChild(ol);
+      root.appendChild(sec);
+    });
+    return root;
+  }
+
+  function route() {
+    var h = location.hash || "#/";
+    var m = /^#\/issue\/(.+)$/.exec(h), view, issueId = null;
+    try {
+      if (m) { try { issueId = decodeURIComponent(m[1]); } catch (_) { issueId = m[1]; } }
+      view = m ? issueView(issueId) : overview();
+    }
+    catch (err) { view = el("div", null, [el("h1", { id: "view-title", tabindex: "-1", text: "Viewer error" }), el("pre", { class: "block", text: String(err && err.stack || err) })]); }
+    MAIN.textContent = "";
+    MAIN.appendChild(view);
+    document.title = (m ? issueId + " - " : "") + "patchwork run " + RESULTS.run_id;
+    var t = document.getElementById("view-title");
+    if (t && route.focus) t.focus();
+    route.focus = true;
+    window.scrollTo(0, 0);
+  }
+  window.addEventListener("hashchange", route);
+  route();
+})();
+</script>
+</body>
+</html>

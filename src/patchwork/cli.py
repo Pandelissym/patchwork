@@ -155,6 +155,18 @@ def cmd_show(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_view(args: argparse.Namespace) -> int:
+    from patchwork.viewer import RunLoadError, build_viewer
+
+    try:
+        out = build_viewer(args.run_dir)
+    except (RunLoadError, OSError) as exc:
+        print(exc, file=sys.stderr)
+        return 2
+    print(f"Wrote {out}\nOpen it in a browser: {out.resolve().as_uri()}")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="patchwork", description="An agent that fixes real bugs, or tells you why it couldn't."
@@ -193,6 +205,10 @@ def build_parser() -> argparse.ArgumentParser:
     show = sub.add_parser("show", help="print a run's summary")
     show.add_argument("run_dir", type=Path)
     show.set_defaults(func=cmd_show)
+
+    view = sub.add_parser("view", help="write a self-contained HTML trace viewer for a run")
+    view.add_argument("run_dir", type=Path)
+    view.set_defaults(func=cmd_view)
     return parser
 
 
