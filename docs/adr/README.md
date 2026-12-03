@@ -10,9 +10,12 @@ decision changes the [project proposal](../project-description.md), the ADR take
 | [0003](0003-provider-agnostic-llm-interface.md) | Provider-agnostic LLM interface | Accepted |
 | [0004](0004-drop-the-triage-stage.md) | Drop the triage stage | Accepted |
 | [0005](0005-localization-inside-the-agent-loop.md) | Localization is part of the agent loop, not a stage | Accepted |
+| [0006](0006-docker-sandbox-and-environment-images.md) | Locked-down Docker sandbox, environment image per repo and commit | Accepted |
+| [0007](0007-reproduction-check.md) | A reproduction is valid iff it fails before the real fix and passes after | Accepted |
+| [0008](0008-anthropic-adapter-and-cost-accounting.md) | Anthropic adapter over httpx, cost from a pricing table | Accepted |
 
 ## Adding one
 
-Copy [template.md](template.md) to the next number, e.g. `0006-short-title.md`, and add it to the
+Copy [template.md](template.md) to the next number, e.g. `0009-short-title.md`, and add it to the
 table. Don't rewrite an accepted ADR when a decision changes: write a new one and mark the old one
 `Superseded by NNNN`.
