@@ -205,7 +205,7 @@ def _failure_section(by_arm: dict[str, list[RunData]], manual: list[ManualTag]) 
         "## Failure mix",
         "",
         "Unresolved runs, all repeats pooled. Categories are **suggested** by heuristics "
-        f"(ADR 0016) unless marked manual; {n_manual} run(s) carry a manual tag from "
+        f"(ADR 0015) unless marked manual; {n_manual} run(s) carry a manual tag from "
         "`failures.toml`, which overrides the suggestion.",
         "",
         "| Category | " + " | ".join(by_arm) + " |",

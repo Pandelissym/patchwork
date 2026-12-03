@@ -304,7 +304,7 @@ def aggregate(rows: list[IssueResult]) -> dict[str, Any]:
             "tokens_in": sum(r.tokens_in for r in rows),
             "tokens_out": sum(r.tokens_out for r in rows),
         },
-        # Suggested by heuristics (ADR 0016); manual tags are applied by ``patchwork compare``.
+        # Suggested by heuristics (ADR 0015); manual tags are applied by ``patchwork compare``.
         "failures": count_categories([r.failure for r in rows]),
     }
 
@@ -482,7 +482,7 @@ def render_summary(results: dict[str, Any]) -> str:
     if mix:
         lines += [
             "",
-            "Failure mix (suggested by heuristics, ADR 0016): "
+            "Failure mix (suggested by heuristics, ADR 0015): "
             + ", ".join(f"{k}={v}" for k, v in mix.items())
             + ".",
         ]

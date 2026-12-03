@@ -422,6 +422,7 @@ pre.test span { display: block; }
       if (row.resolution) kv("Escalation was", document.createTextNode(!row.resolution.evaluable ? "unknown (not evaluable)" : row.resolution.resolved ? "imprecise: a resolving patch was in hand" : "precise"));
     }
     if (row.resolution) kv("Evaluator", document.createTextNode(row.resolution.reason));
+    if (row.failure) kv("Failure category (" + scalar(row.failure.source) + ", a heuristic guess unless manual)", document.createTextNode(scalar(row.failure.category) + (row.failure.note ? ": " + scalar(row.failure.note) : "")));
     kv("Repo / split", document.createTextNode(scalar(row.repo) + " / " + scalar(row.split)));
     Object.keys(row).forEach(function (k) {
       if (["id", "repo", "split"].indexOf(k) >= 0 || row[k] == null) return;

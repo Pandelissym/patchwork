@@ -1,4 +1,4 @@
-"""Failure taxonomy: why a run did not resolve its issue (ADR 0016).
+"""Failure taxonomy: why a run did not resolve its issue (ADR 0015).
 
 The categories are the proposal's starting list plus four additions that the runs themselves
 force (a loop, an unnecessary escalation, infrastructure trouble, "none of these"). The
