@@ -208,3 +208,82 @@ def test_every_call_emits_a_tool_call_event(sandbox, tmp_path):
 
 def test_run_tests_rejects_option_like_paths(toolset):
     assert toolset.call("run_tests", {"path": "--rootdir=/"}).is_error
+
+
+def test_diff_covers_edits_and_new_files(toolset, sandbox):
+    toolset.call(
+        "edit_file",
+        {"path": "tests/test_ok.py", "old_string": "assert True", "new_string": "assert 1"},
+    )
+    toolset.call(
+        "write_file", {"path": "tests/test_new.py", "content": "def test_n():\n    pass\n"}
+    )
+    diff = toolset.diff()
+    assert "--- a/tests/test_ok.py" in diff and "--- /dev/null" in diff
+    sandbox.write_file("tests/test_ok.py", "def test_ok():\n    assert True\n")  # undo
+    (sandbox.root / "tests" / "test_new.py").unlink()
+    sandbox.apply_patch(diff)
+    assert "assert 1" in sandbox.read_file("tests/test_ok.py")
+    assert toolset.originals["tests/test_new.py"] is None
+
+
+def test_observer_sees_writes_and_may_raise(sandbox, tmp_path):
+    seen = []
+
+    def observer(name, args, result, writes):
+        seen.append((name, [w.path for w in writes]))
+        if name == "run_tests":
+            raise RuntimeError("stop")
+
+    with TraceWriter(tmp_path / "run", "r", "i") as trace:
+        ts = ToolSet(sandbox, trace, "fix", observer=observer)
+        ts.call("write_file", {"path": "src/widgets/x.py", "content": "x = 1\n"})
+        with pytest.raises(RuntimeError):
+            ts.call("run_tests", {"path": "tests/test_ok.py"})
+    assert seen[0] == ("write_file", ["src/widgets/x.py"])
+
+
+class FlakySandbox:
+    """Delegates to a real sandbox but fails the first N exec calls like a flaky docker CLI."""
+
+    def __init__(self, inner, failures):
+        self.inner, self.failures = inner, failures
+        self.pytest_command = inner.pytest_command
+
+    def exec(self, cmd, *, timeout=120.0):
+        if cmd[0] != "test" and self.failures:
+            self.failures -= 1
+            from patchwork.sandbox import SandboxError
+
+            raise SandboxError("docker exec failed")
+        return self.inner.exec(cmd, timeout=timeout)
+
+    def __getattr__(self, name):
+        return getattr(self.inner, name)
+
+
+def test_transient_sandbox_failures_are_retried_with_backoff(sandbox, tmp_path):
+    delays = []
+    with TraceWriter(tmp_path / "run", "r", "i") as trace:
+        ts = ToolSet(FlakySandbox(sandbox, 2), trace, "fix", sleep=delays.append, retry_delay=0.1)
+        out = ts.call("run_tests", {"path": "tests/test_ok.py"})
+    assert not out.is_error and "exit code 0" in out.text
+    assert delays == [0.1, 0.2]
+    events = read_trace(tmp_path / "run" / "traces" / "i.jsonl")
+    assert events[-1].retries == 2
+
+
+def test_persistent_sandbox_failure_is_reported_to_the_model(sandbox, tmp_path):
+    with TraceWriter(tmp_path / "run", "r", "i") as trace:
+        ts = ToolSet(FlakySandbox(sandbox, 99), trace, "fix", sleep=lambda _: None)
+        out = ts.call("run_tests", {})
+    assert out.is_error and "not caused by your arguments" in out.text
+
+
+def test_enum_arguments_are_validated():
+    from patchwork.stages.terminal import FIX_REASONS, handle_escalate
+
+    reply, said = handle_escalate({"reason": "bored", "summary": "x"}, FIX_REASONS)
+    assert said is None and "must be one of" in reply
+    reply, said = handle_escalate({"reason": "cannot_fix", "summary": " why "}, FIX_REASONS)
+    assert said == ("cannot_fix", "why")

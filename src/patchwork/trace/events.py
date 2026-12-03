@@ -7,7 +7,9 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
-EventKind = Literal["llm_call", "tool_call", "stage_start", "stage_end", "result", "error"]
+EventKind = Literal[
+    "llm_call", "tool_call", "stage_start", "stage_end", "result", "error", "escalation"
+]
 
 
 def _now() -> datetime:
@@ -33,6 +35,7 @@ class TraceEvent(BaseModel):
     args: dict[str, Any] | None = None
     result: Any = None
     is_error: bool | None = None  # tool_call: the tool returned an error to the model
+    retries: int | None = None  # tool_call: transient failures retried before this result
 
     tokens_in: int | None = None
     tokens_out: int | None = None

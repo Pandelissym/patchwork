@@ -12,6 +12,8 @@ from dataclasses import dataclass
 from typing import Any
 
 from patchwork.sandbox import ExecResult, PathEscapeError, Sandbox, SandboxError, normalize_path
+from patchwork.tools.diff import diff_files
+from patchwork.tools.retry import retry
 from patchwork.trace import TraceWriter
 
 MAX_OUTPUT_CHARS = 8000
@@ -56,10 +58,26 @@ class ToolError(Exception):
     """A problem the model can fix by calling the tool differently."""
 
 
+class TransientToolError(Exception):
+    """A failure that is worth retrying unchanged (a flaky sandbox call, not a model mistake)."""
+
+
 @dataclass(frozen=True)
 class ToolResult:
     text: str
     is_error: bool = False
+
+
+@dataclass(frozen=True)
+class WriteRecord:
+    """One file change made by a tool call: ``before`` is ``None`` for a new file."""
+
+    path: str
+    before: str | None
+    after: str
+
+
+Observer = Callable[[str, dict[str, Any], ToolResult, list[WriteRecord]], None]
 
 
 def truncate(text: str, limit: int = MAX_OUTPUT_CHARS, *, keep_tail: float = 0.4) -> str:
@@ -150,8 +168,10 @@ TOOL_SPECS: dict[str, dict[str, Any]] = {
 _TYPES = {"string": str, "integer": int, "boolean": bool}
 
 
-def validate_arguments(name: str, args: dict[str, Any]) -> None:
-    schema = TOOL_SPECS[name]["parameters"]
+def validate_schema(name: str, schema: dict[str, Any], args: Any) -> None:
+    """Check ``args`` against a flat object schema; raises ``ToolError`` with a clear message."""
+    if not isinstance(args, dict):
+        raise ToolError(f"{name}: arguments must be a JSON object")
     props = schema["properties"]
     for key in schema["required"]:
         if key not in args:
@@ -162,6 +182,12 @@ def validate_arguments(name: str, args: dict[str, Any]) -> None:
         expected = _TYPES[props[key]["type"]]
         if not isinstance(value, expected) or (expected is int and isinstance(value, bool)):
             raise ToolError(f"{name}: argument '{key}' must be of type {props[key]['type']}")
+        if "enum" in props[key] and value not in props[key]["enum"]:
+            raise ToolError(f"{name}: argument '{key}' must be one of {props[key]['enum']}")
+
+
+def validate_arguments(name: str, args: dict[str, Any]) -> None:
+    validate_schema(name, TOOL_SPECS[name]["parameters"], args)
 
 
 class ToolSet:
@@ -178,6 +204,10 @@ class ToolSet:
         write_hint: str = "",
         test_timeout: float = 120.0,
         max_output_chars: int = MAX_OUTPUT_CHARS,
+        observer: Observer | None = None,
+        retries: int = 3,
+        retry_delay: float = 0.5,
+        sleep: Callable[[float], None] = time.sleep,
     ) -> None:
         self.sandbox = sandbox
         self.trace = trace
@@ -187,27 +217,61 @@ class ToolSet:
         self._write_hint = write_hint
         self._test_timeout = test_timeout
         self._limit = max_output_chars
+        self._observer = observer
+        self._retries = retries
+        self._retry_delay = retry_delay
+        self._sleep = sleep
         self.written: dict[str, str] = {}  # path -> last content this toolset wrote
+        self.originals: dict[str, str | None] = {}  # path -> content before the first write
         self.last_test_run: ExecResult | None = None
+        self._writes: list[WriteRecord] = []
+
+    def diff(self, paths: Callable[[str], bool] | None = None) -> str:
+        """Unified diff of everything written (optionally only the paths ``paths`` accepts)."""
+        current = {p: c for p, c in self.written.items() if paths is None or paths(p)}
+        return diff_files(self.originals, current)
 
     def specs(self) -> list[dict[str, Any]]:
         return [{"name": n, **TOOL_SPECS[n]} for n in self.names]
 
     def call(self, name: str, arguments: dict[str, Any]) -> ToolResult:
+        """Run a tool. Never raises for tool problems; the observer may raise (loop detection)."""
         start = time.perf_counter()
+        retried = 0
+        self._writes = []
+
+        def count_retry(n: int, exc: BaseException) -> None:
+            nonlocal retried
+            retried = n
+
         try:
             if name not in self.names:
                 raise ToolError(f"Unknown tool '{name}'. Available: {', '.join(self.names)}")
             validate_arguments(name, arguments)
-            result = ToolResult(truncate(getattr(self, f"_{name}")(**arguments), self._limit))
+            impl = getattr(self, f"_{name}")
+            text = retry(
+                lambda: impl(**arguments),
+                retry_on=(SandboxError, TransientToolError),
+                never_retry=(PathEscapeError,),
+                attempts=self._retries,
+                base_delay=self._retry_delay,
+                sleep=self._sleep,
+                on_retry=count_retry,
+            )
+            result = ToolResult(truncate(text, self._limit))
         except ToolError as exc:
             result = ToolResult(str(exc), True)
         except PathEscapeError as exc:
             result = ToolResult(f"{exc}. Paths must stay inside the repository.", True)
-        except SandboxError as exc:
-            result = ToolResult(f"Sandbox error: {exc}", True)
+        except (SandboxError, TransientToolError) as exc:
+            result = ToolResult(
+                f"The sandbox failed ({exc}) even after {self._retries} attempts; "
+                "this is not caused by your arguments.",
+                True,
+            )
         except Exception as exc:  # a tool bug must not end the run; the model sees it
             result = ToolResult(f"Internal tool error: {type(exc).__name__}: {exc}", True)
+        extra = {"retries": retried} if retried else {}
         self.trace.emit(
             self.stage,
             "tool_call",
@@ -216,8 +280,16 @@ class ToolSet:
             result=result.text,
             is_error=result.is_error,
             duration_ms=(time.perf_counter() - start) * 1000,
+            **extra,
         )
+        if self._observer is not None:
+            self._observer(name, arguments, result, list(self._writes))
         return result
+
+    def _record_write(self, rel: str, before: str | None, after: str) -> None:
+        self.originals.setdefault(rel, before)
+        self.written[rel] = after
+        self._writes.append(WriteRecord(rel, before, after))
 
     # -- implementations ---------------------------------------------------------------------
 
@@ -285,11 +357,18 @@ class ToolSet:
         if self._can_write is not None and not self._can_write(rel):
             raise ToolError(f"Writing '{rel}' is not allowed. {self._write_hint}".strip())
 
+    def _existing_content(self, rel: str) -> str | None:
+        """Current content, or ``None`` if the file does not exist (a read error is not that)."""
+        if self.sandbox.exec(["test", "-e", rel], timeout=30).exit_code != 0:
+            return None
+        return self.sandbox.read_file(rel)
+
     def _write_file(self, path: str, content: str) -> str:
         rel = normalize_path(path)
         self._check_writable(rel)
+        before = self._existing_content(rel)
         self.sandbox.write_file(rel, content)
-        self.written[rel] = content
+        self._record_write(rel, before, content)
         return f"Wrote {len(content)} characters to {rel}."
 
     def _edit_file(
@@ -315,7 +394,7 @@ class ToolSet:
             )
         updated = text.replace(old_string, new_string)
         self.sandbox.write_file(rel, updated)
-        self.written[rel] = updated
+        self._record_write(rel, text, updated)
         return f"Edited {rel} ({count} replacement{'s' if count != 1 else ''})."
 
     def _run_tests(self, path: str = "", keyword: str = "") -> str:
