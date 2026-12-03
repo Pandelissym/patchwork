@@ -14,9 +14,13 @@ decision changes the [project proposal](../project-description.md), the ADR take
 | [0007](0007-reproduction-check.md) | A reproduction is valid iff it fails before the real fix and passes after | Accepted |
 | [0008](0008-anthropic-adapter-and-cost-accounting.md) | Anthropic adapter over httpx, cost from a pricing table | Accepted |
 | [0009](0009-static-trace-viewer.md) | Static, self-contained HTML trace viewer | Accepted |
+| [0010](0010-budgets-loop-detection-and-tool-errors.md) | One shared hard budget, loop detection, tool-error handling | Accepted |
+| [0011](0011-escalation-rules-and-precision.md) | Every run ends in a patch or an escalation; how escalation precision is measured | Accepted |
+| [0012](0012-orchestrator-variants.md) | Two orchestrators over shared tools: state machine and free-form loop | Accepted |
+| [0013](0013-resolution-evaluator.md) | A patch is resolved iff it passes the maintainers' tests without regressions | Accepted |
 
 ## Adding one
 
-Copy [template.md](template.md) to the next number, e.g. `0010-short-title.md`, and add it to the
+Copy [template.md](template.md) to the next number, e.g. `0014-short-title.md`, and add it to the
 table. Don't rewrite an accepted ADR when a decision changes: write a new one and mark the old one
 `Superseded by NNNN`.

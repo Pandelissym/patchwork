@@ -15,8 +15,8 @@ since and why.
 | 1 | Dataset, eval harness, trace format | done |
 | 2 | Triage and localization | dropped as stages ([ADR 0004](docs/adr/0004-drop-the-triage-stage.md), [ADR 0005](docs/adr/0005-localization-inside-the-agent-loop.md)) |
 | 3 | Docker sandbox and reproduction | done ([ADR 0006](docs/adr/0006-docker-sandbox-and-environment-images.md), [0007](docs/adr/0007-reproduction-check.md), [0008](docs/adr/0008-anthropic-adapter-and-cost-accounting.md)) |
-| 4 | Fixing, escalation, budgets | next |
-| 5 | Experiments and trace viewer | planned |
+| 4 | Fixing, escalation, budgets | done ([ADR 0010](docs/adr/0010-budgets-loop-detection-and-tool-errors.md), [0011](docs/adr/0011-escalation-rules-and-precision.md), [0012](docs/adr/0012-orchestrator-variants.md), [0013](docs/adr/0013-resolution-evaluator.md)) |
+| 5 | Experiments | next (the trace viewer is already built, [ADR 0009](docs/adr/0009-static-trace-viewer.md)) |
 | 6 | Demo app and write-up | planned |
 
 ## Setup
@@ -95,6 +95,28 @@ repo and commit builds an environment image with the dependencies installed
 ([ADR 0006](docs/adr/0006-docker-sandbox-and-environment-images.md)); containers then run with no
 network, as a non-root user, with CPU, memory, pid and time limits, and are destroyed after each
 stage. Clear built images with `docker image prune -a --filter label=patchwork=env`.
+
+### End-to-end solvers (fix and escalate)
+
+```sh
+uv run patchwork eval --solver agent-fsm  --split dev --limit 2   # reproduce -> fix -> verify -> report
+uv run patchwork eval --solver agent-loop --split dev --limit 2   # one free-form tool-calling loop
+uv run patchwork eval --solver agent-fsm --mode fix-directly      # skip the failing-test step
+```
+
+These cost money and need Docker and `ANTHROPIC_API_KEY`. Each issue gets one shared hard budget
+(`--budget-steps 40`, `--budget-usd 2.0`, `--budget-tokens`, `--budget-seconds 900`;
+[ADR 0010](docs/adr/0010-budgets-loop-detection-and-tool-errors.md)). Every run ends as exactly
+one of a **patch** or an **escalation** with a reason code and evidence
+([ADR 0011](docs/adr/0011-escalation-rules-and-precision.md)); the two orchestrators share tools,
+budget and trace format ([ADR 0012](docs/adr/0012-orchestrator-variants.md)).
+
+The evaluator, which alone sees the maintainers' fix and tests, calls a patch resolved if it
+applies, passes the agent's own test and the maintainers' fail-to-pass tests, and breaks no other
+test ([ADR 0013](docs/adr/0013-resolution-evaluator.md)). Results gain `resolution_rate`,
+`escalation_rate`, `escalation_precision` (an upper bound, defined in ADR 0011), cost per issue and
+per resolved issue, steps and seconds, and a per-issue outcome column in `summary.md` and the viewer.
+`--solver agent` still runs the phase 3 reproduce-only stage.
 
 ### Baseline (no LLM)
 
