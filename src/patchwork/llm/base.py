@@ -1,7 +1,7 @@
 """The interface every model provider adapter implements.
 
-Phase 1 only defines the contract and a scripted fake for tests; real adapters
-(Anthropic first) arrive with the first LLM-backed stage.
+Tool definitions are passed as ``{"name", "description", "parameters"}`` dicts, where
+``parameters`` is a JSON schema; each adapter maps them to its provider's format.
 """
 
 from __future__ import annotations
@@ -12,16 +12,24 @@ from typing import Any, Literal, Protocol
 from pydantic import BaseModel, Field
 
 
-class Message(BaseModel):
-    role: Literal["system", "user", "assistant", "tool"]
-    content: Any
-    tool_call_id: str | None = None
-
-
 class ToolCall(BaseModel):
     id: str
     name: str
     arguments: dict[str, Any]
+
+
+class Message(BaseModel):
+    """``tool_calls`` is only set on assistant turns; ``tool`` turns answer one via its id."""
+
+    role: Literal["system", "user", "assistant", "tool"]
+    content: Any = ""
+    tool_call_id: str | None = None
+    tool_calls: list[ToolCall] = Field(default_factory=list)
+    is_error: bool = False  # for ``tool`` turns: the tool failed
+
+
+class LLMError(RuntimeError):
+    """A model call failed for good (retries exhausted or a non-retryable response)."""
 
 
 class Usage(BaseModel):

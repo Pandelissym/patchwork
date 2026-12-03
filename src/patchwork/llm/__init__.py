@@ -1,5 +1,25 @@
-"""Provider-agnostic LLM interface."""
+"""Provider-agnostic LLM interface and adapters."""
 
-from patchwork.llm.base import FakeLLM, LLMClient, LLMResponse, Message, ToolCall, Usage
+from patchwork.llm.anthropic import PRICING, AnthropicClient, ModelPrice
+from patchwork.llm.base import (
+    FakeLLM,
+    LLMClient,
+    LLMError,
+    LLMResponse,
+    Message,
+    ToolCall,
+    Usage,
+)
 
-__all__ = ["FakeLLM", "LLMClient", "LLMResponse", "Message", "ToolCall", "Usage"]
+__all__ = [
+    "PRICING",
+    "AnthropicClient",
+    "FakeLLM",
+    "LLMClient",
+    "LLMError",
+    "LLMResponse",
+    "Message",
+    "ModelPrice",
+    "ToolCall",
+    "Usage",
+]
