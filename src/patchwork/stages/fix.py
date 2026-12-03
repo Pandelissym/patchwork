@@ -51,6 +51,14 @@ Rejection = Literal[
 ]
 
 
+class StageFailure(Exception):
+    """An unexpected error inside the stage; carries the edits made so far as evidence."""
+
+    def __init__(self, message: str, partial_patch: str = "") -> None:
+        super().__init__(message)
+        self.partial_patch = partial_patch
+
+
 def is_fix_path(path: str) -> bool:
     return is_source_path(path)
 
@@ -193,29 +201,36 @@ def verify_fix(
             rejection="no_changes",
             message="Nothing to submit: you have not changed any source file.",
         )
-    outcome: TestOutcome = "not_run"
-    output = ""
     if test_path is None and cfg.test_required:
         return Verification(
             ok=False,
             rejection="no_test",
             message="Name the failing test you wrote in test_path before submitting.",
         )
+    if test_path is not None and cfg.prove_test_fails:
+        with reverted(sandbox, tools, is_fix_path):
+            base_outcome, base = run_pytest(sandbox, [test_path], timeout=cfg.test_timeout)
+        if base_outcome != "failed":
+            return Verification(
+                ok=False,
+                rejection="test_not_failing",
+                test_outcome=base_outcome,
+                output=truncate(base.output.strip(), 2000, keep_tail=0.7),
+                message=(
+                    f"{test_path} does not fail without your edits (outcome: {base_outcome}), "
+                    "so it does not demonstrate the bug. Fix the test."
+                ),
+            )
+    return run_checks(sandbox, cfg, test_path=test_path, baseline=baseline)
+
+
+def run_checks(
+    sandbox: Sandbox, cfg: FixConfig, *, test_path: str | None, baseline: SuiteRun
+) -> Verification:
+    """The test part of verification, on whatever the sandbox holds: the test, then the suite."""
+    outcome: TestOutcome = "not_run"
+    output = ""
     if test_path is not None:
-        if cfg.prove_test_fails:
-            with reverted(sandbox, tools, is_fix_path):
-                base_outcome, base = run_pytest(sandbox, [test_path], timeout=cfg.test_timeout)
-            if base_outcome != "failed":
-                return Verification(
-                    ok=False,
-                    rejection="test_not_failing",
-                    test_outcome=base_outcome,
-                    output=truncate(base.output.strip(), 2000, keep_tail=0.7),
-                    message=(
-                        f"{test_path} does not fail without your edits (outcome: {base_outcome}), "
-                        "so it does not demonstrate the bug. Fix the test."
-                    ),
-                )
         outcome, res = run_pytest(sandbox, [test_path], timeout=cfg.test_timeout)
         output = truncate(res.output.strip(), 3000, keep_tail=0.7)
         if outcome != "passed":
@@ -387,6 +402,8 @@ def fix(
         status = "budget_exhausted"
     except LoopDetected:
         status = "loop_detected"
+    except Exception as exc:
+        raise StageFailure(f"{type(exc).__name__}: {exc}", tools.diff(is_fix_path)) from exc
 
     test_files = {p: c for p, c in tools.written.items() if is_reproduction_path(p)}
     if repro is not None:

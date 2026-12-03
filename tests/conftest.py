@@ -36,6 +36,10 @@ def local_remote(tmp_path: Path) -> tuple[Path, str, str]:
         "def rgb_to_hex(r, g, b):\n    return f'#{r:02x}{g:02x}{b:02x}'\n"
     )
     (repo / "tests" / "test_parser.py").write_text("def test_ok():\n    assert True\n")
+    (repo / "tests" / "test_existing.py").write_text(
+        "from widgets.parser import parse_option\n\n\n"
+        "def test_plain_pair():\n    assert parse_option('a=b') == ['a', 'b']\n"
+    )
     _git(repo, "add", ".")
     _git(repo, "commit", "-q", "-m", "base")
     base = _git(repo, "rev-parse", "HEAD")
@@ -77,3 +81,18 @@ def _make_issue(number: int, base: str, fix: str, **overrides) -> Issue:
 def make_issue():
     """Factory for ``acme/widgets`` issues: ``make_issue(number, base, fix, **overrides)``."""
     return _make_issue
+
+
+@pytest.fixture
+def real_issue(local_remote, make_issue):
+    """An ``acme/widgets`` issue carrying the real fix and test patches from the remote."""
+    root, base, fix = local_remote
+    repo = root / "acme" / "widgets"
+
+    def build(number: int = 1, **overrides) -> Issue:
+        fix_patch = _git(repo, "diff", base, fix, "--", "src") + "\n"
+        test_patch = _git(repo, "diff", base, fix, "--", "tests") + "\n"
+        fields = {"split": "dev", "fix_patch": fix_patch, "test_patch": test_patch} | overrides
+        return make_issue(number, base, fix, **fields)
+
+    return build
