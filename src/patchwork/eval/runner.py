@@ -6,6 +6,7 @@ import hashlib
 import json
 import subprocess
 import time
+from collections import Counter
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
@@ -15,9 +16,11 @@ from typing import Any
 from pydantic import BaseModel
 
 from patchwork.dataset.schema import Issue
+from patchwork.escalation import Escalation, Evidence, Outcome
 from patchwork.eval.metrics import hit_at_k, mean
 from patchwork.eval.repro_check import ReproCheck, check_reproduction
-from patchwork.eval.solver import Reproducer, RunContext, Solver, Task
+from patchwork.eval.resolution import Resolution, evaluate_patch
+from patchwork.eval.solver import Reproducer, Resolver, RunContext, Solver, Task
 from patchwork.llm import Usage
 from patchwork.repo import RepoCache
 from patchwork.sandbox import SandboxProvider
@@ -39,6 +42,11 @@ class IssueResult(BaseModel):
     reproduce_attempted: bool = False
     reproduction: ReproductionResult | None = None
     repro_check: ReproCheck | None = None
+    solved: bool = False  # the solver was run end to end (``Resolver``), not just reproduce
+    outcome: Outcome | None = None  # a patch or an escalation; exactly one when ``solved``
+    resolution: Resolution | None = None  # the evaluator's verdict on the patch (or partial patch)
+    steps: int = 0
+    solve_s: float = 0.0  # wall-clock seconds the solver used, as the budget measured it
     tokens_in: int = 0
     tokens_out: int = 0
     cost_usd: float = 0.0
@@ -98,8 +106,11 @@ def run_issue(
             trace.emit("localize", "result", result={"top": row.ranked_files, "hits": row.hits})
         except Exception as exc:
             row.errors["localize"] = f"{type(exc).__name__}: {exc}"
-        if sandboxes is not None and repo_path is not None and isinstance(solver, Reproducer):
-            _reproduce_and_check(issue, task, solver, repo_path, sandboxes, ctx, row)
+        if sandboxes is not None and repo_path is not None:
+            if isinstance(solver, Resolver):
+                _solve_and_evaluate(issue, task, solver, repo_path, sandboxes, ctx, row)
+            elif isinstance(solver, Reproducer):
+                _reproduce_and_check(issue, task, solver, repo_path, sandboxes, ctx, row)
     row.duration_s = round(time.perf_counter() - start, 3)
     return row
 
@@ -131,9 +142,19 @@ def _reproduce_and_check(
         row.tokens_in += usage.tokens_in
         row.tokens_out += usage.tokens_out
         row.cost_usd += usage.cost_usd
-    if row.reproduction is None:
+    _check_reproduction(issue, row.reproduction, repo_path, sandboxes, ctx, row)
+
+
+def _check_reproduction(
+    issue: Issue,
+    reproduction: ReproductionResult | None,
+    repo_path: Path,
+    sandboxes: SandboxProvider,
+    ctx: RunContext,
+    row: IssueResult,
+) -> None:
+    if reproduction is None:
         return
-    reproduction = row.reproduction
     try:
         row.repro_check = _run_stage(
             "repro_check",
@@ -147,11 +168,87 @@ def _reproduce_and_check(
         row.errors["repro_check"] = f"{type(exc).__name__}: {exc}"
 
 
+def _solve_and_evaluate(
+    issue: Issue,
+    task: Task,
+    solver: Resolver,
+    repo_path: Path,
+    sandboxes: SandboxProvider,
+    ctx: RunContext,
+    row: IssueResult,
+) -> None:
+    """Run the solver end to end, then judge the result with ground truth.
+
+    Every run ends as exactly one of a patch or an escalation: a solver that raises anyway is
+    turned into a ``stage_error`` escalation here. Nothing in this function can crash the run.
+    """
+    row.solved = True
+    budget = solver.make_budget()
+
+    def attempt() -> Outcome:
+        with sandboxes.open(issue.repo, issue.base_commit, repo_path) as sandbox:
+            return solver.solve(
+                task,
+                sandbox,
+                lambda: sandboxes.open(issue.repo, issue.base_commit, repo_path),
+                ctx,
+                budget,
+            )
+
+    try:
+        outcome = _run_stage("solve", ctx, attempt)
+    except Exception as exc:
+        row.errors["solve"] = f"{type(exc).__name__}: {exc}"
+        escalation = Escalation(
+            reason="stage_error",
+            summary=f"The solver failed with an unexpected error: {type(exc).__name__}: {exc}",
+            evidence=Evidence(stage=ctx.stage, cost=budget.snapshot()),
+        )
+        ctx.trace.emit("escalate", "escalation", result=escalation.model_dump())
+        outcome = Outcome(kind="escalation", escalation=escalation)
+    row.outcome = outcome
+    row.reproduction = outcome.reproduction
+    row.reproduce_attempted = outcome.mode == "reproduce_first"
+    row.steps = budget.steps
+    row.solve_s = round(budget.elapsed, 3)
+    row.tokens_in += budget.usage.tokens_in
+    row.tokens_out += budget.usage.tokens_out
+    row.cost_usd += budget.usage.cost_usd
+    ctx.trace.emit("solve", "result", result={"kind": outcome.kind, "budget": budget.snapshot()})
+
+    _check_reproduction(issue, outcome.reproduction, repo_path, sandboxes, ctx, row)
+
+    if outcome.patch is not None:
+        diff, files, test_path = (
+            outcome.patch.diff,
+            outcome.patch.test_files,
+            outcome.patch.test_path,
+        )
+    else:
+        assert outcome.escalation is not None
+        diff = outcome.escalation.evidence.partial_patch
+        repro = outcome.reproduction
+        files, test_path = (repro.files, repro.test_path) if repro else ({}, None)
+    try:
+        row.resolution = _run_stage(
+            "evaluate",
+            ctx,
+            lambda: evaluate_patch(
+                diff, issue, repo_path, sandboxes, test_files=files, test_path=test_path
+            ),
+        )
+        ctx.trace.emit("evaluate", "result", result=row.resolution.model_dump())
+    except Exception as exc:
+        row.errors["evaluate"] = f"{type(exc).__name__}: {exc}"
+
+
 def aggregate(rows: list[IssueResult]) -> dict[str, Any]:
     localized = [r for r in rows if r.hits]
     attempted = [r for r in rows if r.reproduce_attempted]
     valid = {r.id for r in attempted if r.repro_check and r.repro_check.valid}
     cost = sum(r.cost_usd for r in rows)
+    solved = [r for r in rows if r.solved]
+    n_resolved = sum(is_resolved(r) for r in rows)
     return {
         "n_issues": len(rows),
         "n_errors": sum(bool(r.errors) for r in rows),
@@ -174,13 +271,63 @@ def aggregate(rows: list[IssueResult]) -> dict[str, Any]:
                 bool(r.reproduction and r.reproduction.status == "submitted") for r in attempted
             ),
         },
-        "fix": {"resolution_rate": None},
-        "escalate": {"escalation_precision": None},
+        **_fix_and_escalate_metrics(rows),
         "cost": {
             "usd_total": round(cost, 6),
             "usd_per_issue": round(cost / len(rows), 6) if rows else 0.0,
+            "usd_per_resolved": round(cost / n_resolved, 6) if n_resolved else None,
+            "steps_per_issue": mean(r.steps for r in solved),
+            "seconds_per_issue": mean(r.solve_s for r in solved),
             "tokens_in": sum(r.tokens_in for r in rows),
             "tokens_out": sum(r.tokens_out for r in rows),
+        },
+    }
+
+
+def is_resolved(r: IssueResult) -> bool:
+    """A shipped patch the evaluator judged resolving."""
+    return bool(r.outcome and r.outcome.kind == "patch" and r.resolution and r.resolution.resolved)
+
+
+def is_precise_escalation(r: IssueResult) -> bool | None:
+    """Whether an escalation was warranted: ``None`` if the evaluator could not tell.
+
+    Precise means the agent truly could not have succeeded, operationally: the working tree
+    it escalated from did not already hold a patch that resolves the issue (ADR 0011).
+    """
+    if not (r.outcome and r.outcome.kind == "escalation" and r.resolution):
+        return None
+    return not r.resolution.resolved if r.resolution.evaluable else None
+
+
+def _fix_and_escalate_metrics(rows: list[IssueResult]) -> dict[str, Any]:
+    solved = [r for r in rows if r.solved]
+    patches = [r for r in solved if r.outcome and r.outcome.kind == "patch"]
+    escalations = [r for r in solved if r.outcome and r.outcome.kind == "escalation"]
+    judged = [r for r in solved if r.resolution and r.resolution.evaluable]
+    judged_patches = [r for r in patches if r in judged]
+    judged_esc = [r for r in escalations if is_precise_escalation(r) is not None]
+    precise = [r for r in judged_esc if is_precise_escalation(r)]
+    reasons = Counter(r.outcome.escalation.reason for r in escalations if r.outcome.escalation)
+    resolved = [r for r in judged if is_resolved(r)]
+    return {
+        "fix": {
+            "resolution_rate": mean(is_resolved(r) for r in judged) if solved else None,
+            "patch_precision": mean(is_resolved(r) for r in judged_patches)
+            if judged_patches
+            else None,
+            "n_attempted": len(solved),
+            "n_patches": len(patches),
+            "n_resolved": len(resolved),
+            "n_unevaluable": len(solved) - len(judged),
+        },
+        "escalate": {
+            "escalation_rate": len(escalations) / len(solved) if solved else None,
+            "escalation_precision": len(precise) / len(judged_esc) if judged_esc else None,
+            "n_escalations": len(escalations),
+            "n_precise": len(precise),
+            "n_unevaluable": len(escalations) - len(judged_esc),
+            "by_reason": dict(sorted(reasons.items())),
         },
     }
 
@@ -203,6 +350,22 @@ def repro_label(row: dict[str, Any]) -> str:
     if check is None:
         return "error" if "reproduce" in row["errors"] else "not checked"
     return "valid" if check["valid"] else f"invalid: {check['reason']}"
+
+
+def outcome_label(row: dict[str, Any]) -> str:
+    """One-line verdict for a results row: what the run ended as, and whether it was right."""
+    out, res = row.get("outcome"), row.get("resolution")
+    if not out:
+        return "-"
+    if out["kind"] == "patch":
+        if not res or not res["evaluable"]:
+            return "patch (not evaluated)"
+        return "resolved" if res["resolved"] else f"patch, unresolved: {res['reason']}"
+    reason = out["escalation"]["reason"]
+    if not res or not res["evaluable"]:
+        return f"escalated: {reason} (precision unknown)"
+    verdict = "imprecise: a resolving patch was in hand" if res["resolved"] else "precise"
+    return f"escalated: {reason} ({verdict})"
 
 
 def _cell(text: str) -> str:
@@ -232,10 +395,39 @@ def render_summary(results: dict[str, Any]) -> str:
             f"| Reproduce | Valid reproduction rate | {_fmt(rep['valid_repro_rate'])}"
             f" | {rep['n_attempted']} |"
         )
+    fx, esc = m["fix"], m["escalate"]
+    if fx["n_attempted"]:
+        lines += [
+            f"| Fix | Resolution rate | {_fmt(fx['resolution_rate'])} | {fx['n_attempted']} |",
+            f"| Fix | Patch precision (resolved / patches) | {_fmt(fx['patch_precision'])}"
+            f" | {fx['n_patches']} |",
+            f"| Escalate | Escalation rate | {_fmt(esc['escalation_rate'])}"
+            f" | {fx['n_attempted']} |",
+            f"| Escalate | Escalation precision | {_fmt(esc['escalation_precision'])}"
+            f" | {esc['n_escalations'] - esc['n_unevaluable']} |",
+        ]
     lines += [
         "",
         f"Median candidate files per issue: {m['localize']['median_candidates']}",
     ]
+    if fx["n_attempted"]:
+        reasons = ", ".join(f"{k}={v}" for k, v in esc["by_reason"].items()) or "none"
+        per = m["cost"]
+        resolved_cost = (
+            f"${per['usd_per_resolved']:.4f}" if per["usd_per_resolved"] is not None else "n/a"
+        )
+        lines += [
+            "",
+            f"Fix: {fx['n_resolved']} resolved, {fx['n_patches']} patches,"
+            f" {esc['n_escalations']} escalations ({reasons}),"
+            f" {fx['n_unevaluable']} runs the evaluator could not judge."
+            f" Cost per resolved issue {resolved_cost}; steps per issue"
+            f" {per['steps_per_issue']:.1f}; solver seconds per issue"
+            f" {per['seconds_per_issue']:.0f}.",
+            "",
+            "Escalation precision is an upper bound: it only counts an escalation as wrong when"
+            " the agent already held a resolving patch (ADR 0011).",
+        ]
     if rep["n_attempted"]:
         lines += [
             "",
@@ -246,8 +438,8 @@ def render_summary(results: dict[str, Any]) -> str:
         ]
     lines += [
         "",
-        "| Issue | Gold files | Candidates | Top-5 hit | Repro | Cost | Errors |",
-        "| --- | --- | --- | --- | --- | --- | --- |",
+        "| Issue | Gold files | Candidates | Top-5 hit | Repro | Outcome | Steps | Cost | Errors |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
     ]
     for r in results["issues"]:
         hit = r["hits"].get("@5")
@@ -255,7 +447,8 @@ def render_summary(results: dict[str, Any]) -> str:
         errs = "; ".join(f"{k}: {v}" for k, v in r["errors"].items())
         lines.append(
             f"| {r['id']} | {', '.join(r['gold_files'])} | {r['n_candidates']} | {mark}"
-            f" | {_cell(repro_label(r))} | ${r['cost_usd']:.4f} | {_cell(errs)} |"
+            f" | {_cell(repro_label(r))} | {_cell(outcome_label(r))} | {r.get('steps', 0)}"
+            f" | ${r['cost_usd']:.4f} | {_cell(errs)} |"
         )
     return "\n".join(lines) + "\n"
 

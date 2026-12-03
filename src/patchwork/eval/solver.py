@@ -12,7 +12,10 @@ from patchwork.dataset.schema import Issue
 from patchwork.trace import TraceWriter
 
 if TYPE_CHECKING:
+    from patchwork.budget import Budget
+    from patchwork.escalation import Outcome
     from patchwork.llm import Usage
+    from patchwork.orchestrate import SandboxFactory
     from patchwork.sandbox import Sandbox
     from patchwork.stages.reproduce import ReproductionResult
 
@@ -55,4 +58,26 @@ class Reproducer(Protocol):
         self, task: Task, sandbox: Sandbox, ctx: RunContext, usage: Usage
     ) -> ReproductionResult:
         """Accumulate model tokens and cost into ``usage`` as the stage runs."""
+        ...
+
+
+@runtime_checkable
+class Resolver(Protocol):
+    """Optional capability: take an issue all the way to a patch or an escalation.
+
+    ``solve`` must return an ``Outcome`` rather than raise; the runner still guards against a
+    solver that does, and records that as a ``stage_error`` escalation.
+    """
+
+    def make_budget(self) -> Budget: ...
+
+    def solve(
+        self,
+        task: Task,
+        sandbox: Sandbox,
+        fresh: SandboxFactory,
+        ctx: RunContext,
+        budget: Budget,
+    ) -> Outcome:
+        """Work in ``sandbox``; ``fresh()`` opens another sandbox on the same snapshot."""
         ...

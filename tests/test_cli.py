@@ -136,3 +136,46 @@ def test_agent_solver_rejects_unpriced_model(tmp_path, monkeypatch, capsys):
     write_issues(tmp_path / "issues" / "x.jsonl", [_issue_stub()])
     assert main(["--data", str(tmp_path), "eval", "--solver", "agent", "--model", "mystery"]) == 2
     assert "No pricing" in capsys.readouterr().err
+
+
+def test_agent_fsm_end_to_end_prints_resolution(
+    local_remote, real_issue, tmp_path, monkeypatch, capsys
+):
+    from patchwork.eval import FsmSolver
+    from patchwork.llm import FakeLLM
+    from patchwork.sandbox import LocalSandboxProvider
+    from tests.helpers import GOOD_EDIT, REPRO_TEST, call, reply
+
+    root, _, _ = local_remote
+    data, cache, runs = tmp_path / "data", tmp_path / "cache", tmp_path / "runs"
+    write_issues(data / "issues" / "acme__widgets.jsonl", [real_issue()])
+    RepoCache(cache, remote_template=str(root / "{repo}")).ensure_clone("acme/widgets")
+    llm = FakeLLM(
+        [
+            reply(call("write_file", "1", path="tests/test_repro.py", content=REPRO_TEST)),
+            reply(call("submit_reproduction", "2", test_path="tests/test_repro.py", summary="s")),
+            reply(call("edit_file", "3", **GOOD_EDIT)),
+            reply(call("submit_patch", "4", summary="s")),
+        ]
+    )
+    seen = {}
+
+    def fake_build(args):
+        seen["args"] = args
+        solver = FsmSolver(llm, model=args.model, mode=args.mode.replace("-", "_"))
+        return solver, LocalSandboxProvider({"PYTHONPATH": "src"})
+
+    monkeypatch.setattr("patchwork.cli.build_agent", fake_build)
+    argv = ["--data", str(data), "--cache", str(cache), "eval", "--runs", str(runs)]
+    assert main([*argv, "--solver", "agent-fsm", "--mode", "reproduce-first"]) == 0
+    out = capsys.readouterr().out
+    assert "patch resolved" in out
+    assert "Resolution rate | 100.0%" in out
+    assert (seen["args"].budget_steps, seen["args"].budget_usd) == (40, 2.0)
+
+
+def test_agent_loop_options_and_test_split_guard(tmp_path, capsys):
+    write_issues(tmp_path / "issues" / "x.jsonl", [_issue_stub()])
+    args = ["--data", str(tmp_path), "eval", "--solver", "agent-loop", "--split", "test"]
+    assert main(args) == 2
+    assert "--milestone" in capsys.readouterr().err  # held out, whatever the solver

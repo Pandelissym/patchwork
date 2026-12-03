@@ -68,7 +68,7 @@ class SetupError(Exception):
 
 def build_agent(args: argparse.Namespace):
     """The LLM-backed solver plus the Docker provider it needs. Credentials come from the env."""
-    from patchwork.eval import AgentSolver
+    from patchwork.eval import AgentSolver, FsmSolver, LoopSolver
     from patchwork.llm import AnthropicClient
     from patchwork.sandbox import DockerSandboxProvider, docker_available
 
@@ -85,10 +85,32 @@ def build_agent(args: argparse.Namespace):
         raise SetupError(str(exc)) from exc
     if not docker_available():
         raise SetupError("The Docker daemon is not reachable; the agent solver runs in Docker.")
-    solver = AgentSolver(
-        llm, model=args.model, max_steps=args.max_steps, max_cost_usd=args.max_cost
-    )
+    if args.solver == "agent":
+        solver = AgentSolver(
+            llm, model=args.model, max_steps=args.max_steps, max_cost_usd=args.max_cost
+        )
+    else:
+        cls = FsmSolver if args.solver == "agent-fsm" else LoopSolver
+        solver = cls(
+            llm,
+            model=args.model,
+            mode=args.mode.replace("-", "_"),
+            max_steps=args.budget_steps,
+            max_cost_usd=args.budget_usd,
+            max_tokens=args.budget_tokens,
+            max_seconds=args.budget_seconds,
+            max_repro_attempts=args.repro_attempts,
+        )
     return solver, DockerSandboxProvider()
+
+
+def _outcome_status(row) -> str:
+    out = row.outcome
+    if out.kind == "patch":
+        res = row.resolution
+        verdict = "resolved" if res and res.resolved else "unresolved" if res else "unjudged"
+        return f"patch {verdict}"
+    return f"escalated ({out.escalation.reason})"
 
 
 def cmd_eval(args: argparse.Namespace) -> int:
@@ -105,20 +127,39 @@ def cmd_eval(args: argparse.Namespace) -> int:
         print(f"No issues in {args.data / 'issues'}; run `patchwork mine` first.", file=sys.stderr)
         return 2
     sandboxes, extra_config = None, {}
-    if args.solver == "agent":
+    if args.solver != "baseline":
         try:
             solver, sandboxes = build_agent(args)
         except SetupError as exc:
             print(exc, file=sys.stderr)
             return 2
-        extra_config = {"model": args.model, "max_steps": args.max_steps, "max_cost": args.max_cost}
+        if args.solver == "agent":
+            extra_config = {
+                "model": args.model,
+                "max_steps": args.max_steps,
+                "max_cost": args.max_cost,
+            }
+        else:
+            extra_config = {
+                "model": args.model,
+                "mode": args.mode,
+                "budget": {
+                    "steps": args.budget_steps,
+                    "usd": args.budget_usd,
+                    "tokens": args.budget_tokens,
+                    "seconds": args.budget_seconds,
+                },
+                "repro_attempts": args.repro_attempts,
+            }
     else:
         solver = SOLVERS[args.solver]()
 
     def progress(row) -> None:
         hit = row.hits.get("@5")
         status = "error" if row.errors else ("hit@5" if hit else "miss@5")
-        if row.repro_check:
+        if row.outcome:
+            status = _outcome_status(row)
+        elif row.repro_check:
             status += " · repro " + ("valid" if row.repro_check.valid else "invalid")
         elif row.reproduce_attempted:
             status += " · repro failed"
@@ -187,9 +228,31 @@ def build_parser() -> argparse.ArgumentParser:
     ev.add_argument(
         "--solver",
         default="baseline",
-        choices=["baseline", "agent"],
-        help="baseline: free BM25 ranking; agent: LLM reproduce stage in Docker (costs money, "
-        "needs ANTHROPIC_API_KEY)",
+        choices=["baseline", "agent", "agent-fsm", "agent-loop"],
+        help="baseline: free BM25 ranking; agent: LLM reproduce stage only; agent-fsm: "
+        "reproduce -> fix -> verify -> report state machine; agent-loop: one free-form "
+        "tool-calling loop. The agent solvers run in Docker, cost money and need "
+        "ANTHROPIC_API_KEY.",
+    )
+    ev.add_argument(
+        "--mode",
+        default="reproduce-first",
+        choices=["reproduce-first", "fix-directly"],
+        help="agent-fsm/agent-loop: write a failing test first, or go straight to the fix",
+    )
+    ev.add_argument("--budget-steps", type=int, default=40, help="agent-*: model calls per issue")
+    ev.add_argument("--budget-usd", type=float, default=2.0, help="agent-*: dollars per issue")
+    ev.add_argument(
+        "--budget-tokens", type=int, default=2_000_000, help="agent-*: tokens per issue"
+    )
+    ev.add_argument(
+        "--budget-seconds", type=float, default=900.0, help="agent-*: wall-clock seconds per issue"
+    )
+    ev.add_argument(
+        "--repro-attempts",
+        type=int,
+        default=3,
+        help="agent-fsm: reproduction tries before giving up",
     )
     ev.add_argument("--model", default="claude-sonnet-4-5", help="agent solver: model id")
     ev.add_argument("--max-steps", type=int, default=20, help="agent solver: steps per stage")
