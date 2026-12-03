@@ -93,7 +93,9 @@ class DockerSandbox:
     ) -> None:
         self._cli = cli
         self.limits = limits
-        self.pytest_command = ["python", "-m", "pytest"]
+        # ``-p no:warnings``: the image installs the newest pytest, and repos that set
+        # ``filterwarnings = error`` then fail at collection on new pytest deprecations (ADR 0014).
+        self.pytest_command = ["python", "-m", "pytest", "-p", "no:warnings"]
         self.name = f"patchwork-{uuid.uuid4().hex[:12]}"
         self._alive = False
         self._alive = True  # rm --force on a container that never started is harmless
