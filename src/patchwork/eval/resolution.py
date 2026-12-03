@@ -37,6 +37,7 @@ class Resolution(BaseModel):
     n_pass_to_pass: int = 0
     regressions: list[str] = []
     output: str = ""
+    suite_s: dict[str, float] = {}  # wall-clock seconds: base, gold, patched
 
 
 def _module_of(path: str) -> str:
@@ -48,20 +49,32 @@ def _in_files(test_id: str, modules: list[str]) -> bool:
     return any(module == m or module.startswith(m + ".") for m in modules)
 
 
-def _unevaluable(reason: str) -> Resolution:
-    return Resolution(evaluable=False, resolved=False, reason=reason)
+def _unevaluable(reason: str, suite_s: dict[str, float] | None = None) -> Resolution:
+    return Resolution(evaluable=False, resolved=False, reason=reason, suite_s=suite_s or {})
 
 
 def reference_tests(
-    issue: Issue, snapshot: Path, sandboxes: SandboxProvider, *, timeout: float
+    issue: Issue,
+    snapshot: Path,
+    sandboxes: SandboxProvider,
+    *,
+    timeout: float,
+    timings: dict[str, float] | None = None,
 ) -> tuple[set[str], set[str]] | str:
-    """(fail-to-pass ids, pass-to-pass ids) from the real fix, or a string saying why not."""
+    """(fail-to-pass ids, pass-to-pass ids) from the real fix, or a string saying why not.
+
+    ``timings``, if given, receives the wall-clock seconds of each suite run.
+    """
+    timings = timings if timings is not None else {}
     with sandboxes.open(issue.repo, issue.base_commit, snapshot) as sb:
         try:
             sb.apply_patch(issue.test_patch)
         except SandboxError as exc:
             return f"test_patch does not apply to the base commit: {exc}"
-        before = run_suite(sb, issue.test_files_changed, timeout=timeout)
+        # The whole suite, as for the fixed run: a targeted run of one file behaves differently
+        # from the same file inside the full suite (click's pager tests, ADR 0014).
+        before = run_suite(sb, timeout=timeout)
+    timings["base"] = before.duration_s
     if not before.parsed:
         return f"the maintainers' tests on the base commit produced no results ({before.outcome})"
     with sandboxes.open(issue.repo, issue.base_commit, snapshot) as sb:
@@ -71,6 +84,7 @@ def reference_tests(
         except SandboxError as exc:
             return f"the real fix does not apply to the base commit: {exc}"
         gold = run_suite(sb, timeout=timeout)
+    timings["gold"] = gold.duration_s
     if not gold.parsed:
         return f"the suite with the real fix produced no results (outcome: {gold.outcome})"
     modules = [_module_of(p) for p in issue.test_files_changed]
@@ -93,12 +107,13 @@ def evaluate_patch(
     """Judge ``diff`` against the issue's ground truth. Never raises for a bad patch."""
     if not issue.test_patch.strip() or not issue.fix_patch.strip():
         return _unevaluable("the issue has no fix_patch or test_patch")
-    ref = reference_tests(issue, snapshot, sandboxes, timeout=suite_timeout)
+    timings: dict[str, float] = {}
+    ref = reference_tests(issue, snapshot, sandboxes, timeout=suite_timeout, timings=timings)
     if isinstance(ref, str):
-        return _unevaluable(ref)
+        return _unevaluable(ref, timings)
     f2p, p2p = ref
     if not f2p:
-        return _unevaluable("no fail-to-pass tests could be identified from the real fix")
+        return _unevaluable("no fail-to-pass tests could be identified from the real fix", timings)
     if not diff.strip():
         return Resolution(
             evaluable=True,
@@ -107,6 +122,7 @@ def evaluate_patch(
             applied=False,
             n_fail_to_pass=len(f2p),
             n_pass_to_pass=len(p2p),
+            suite_s=timings,
         )
 
     with sandboxes.open(issue.repo, issue.base_commit, snapshot) as sb:
@@ -135,6 +151,7 @@ def evaluate_patch(
                 output=truncate(str(exc), 1500),
             )
         run: SuiteRun = run_suite(sb, timeout=suite_timeout)
+        timings["patched"] = run.duration_s
         repro_passed: bool | None = None
         if test_path and test_files and test_path in test_files:
             for path, content in test_files.items():
@@ -163,4 +180,5 @@ def evaluate_patch(
         n_pass_to_pass=len(p2p),
         regressions=broken[:50],
         output=truncate(run.output.strip(), 1500, keep_tail=0.7) if not resolved else "",
+        suite_s=timings,
     )

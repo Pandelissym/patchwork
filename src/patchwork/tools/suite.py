@@ -7,6 +7,7 @@ ADR 0013 for what that means for the evaluator.
 
 from __future__ import annotations
 
+import time
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 
@@ -25,6 +26,7 @@ class SuiteRun:
     results: dict[str, TestStatus] = field(default_factory=dict)  # test id -> status
     output: str = ""
     parsed: bool = False  # False if the XML was missing or unreadable
+    duration_s: float = 0.0  # wall-clock time of the pytest run
 
     @property
     def passed_ids(self) -> set[str]:
@@ -64,13 +66,18 @@ def run_suite(
         "--no-header",
         "-p",
         "no:cacheprovider",
+        # One module that fails to import must not hide every other module's results (ADR 0014).
+        "--continue-on-collection-errors",
         f"--junitxml={JUNIT_FILE}",
     ]
     if targets:
         cmd += ["--", *targets]
     sandbox.exec(["rm", "-f", JUNIT_FILE], timeout=30)  # never read a stale file
+    start = time.monotonic()
     res = sandbox.exec(cmd, timeout=timeout)
-    run = SuiteRun(classify_pytest(res), output=res.output)
+    run = SuiteRun(
+        classify_pytest(res), output=res.output, duration_s=round(time.monotonic() - start, 2)
+    )
     try:
         run.results = parse_junit(sandbox.read_file(JUNIT_FILE))
         run.parsed = True
