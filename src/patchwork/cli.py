@@ -62,6 +62,28 @@ def cmd_split(args: argparse.Namespace) -> int:
     return 0
 
 
+class SetupError(Exception):
+    """The requested run can't start; the message tells the user what to fix."""
+
+
+def build_agent(args: argparse.Namespace):
+    """The LLM-backed solver plus the Docker provider it needs. Credentials come from the env."""
+    from patchwork.eval import AgentSolver
+    from patchwork.llm import AnthropicClient
+    from patchwork.sandbox import DockerSandboxProvider, docker_available
+
+    try:
+        llm = AnthropicClient.from_env()
+    except ValueError as exc:
+        raise SetupError(f"{exc}. The agent solver calls the Anthropic API.") from exc
+    if not docker_available():
+        raise SetupError("The Docker daemon is not reachable; the agent solver runs in Docker.")
+    solver = AgentSolver(
+        llm, model=args.model, max_steps=args.max_steps, max_cost_usd=args.max_cost
+    )
+    return solver, DockerSandboxProvider()
+
+
 def cmd_eval(args: argparse.Namespace) -> int:
     from patchwork.eval import SOLVERS, run_eval
 
@@ -75,12 +97,26 @@ def cmd_eval(args: argparse.Namespace) -> int:
     if not issues:
         print(f"No issues in {args.data / 'issues'}; run `patchwork mine` first.", file=sys.stderr)
         return 2
-    solver = SOLVERS[args.solver]()
+    sandboxes, extra_config = None, {}
+    if args.solver == "agent":
+        try:
+            solver, sandboxes = build_agent(args)
+        except SetupError as exc:
+            print(exc, file=sys.stderr)
+            return 2
+        extra_config = {"model": args.model, "max_steps": args.max_steps, "max_cost": args.max_cost}
+    else:
+        solver = SOLVERS[args.solver]()
 
     def progress(row) -> None:
         hit = row.hits.get("@5")
         status = "error" if row.errors else ("hit@5" if hit else "miss@5")
-        print(f"  {row.id}: {status} ({row.duration_s:.1f}s)", flush=True)
+        if row.repro_check:
+            status += " · repro " + ("valid" if row.repro_check.valid else "invalid")
+        elif row.reproduce_attempted:
+            status += " · repro failed"
+        cost = f", ${row.cost_usd:.3f}" if row.cost_usd else ""
+        print(f"  {row.id}: {status} ({row.duration_s:.1f}s{cost})", flush=True)
 
     run_dir = run_eval(
         issues,
@@ -90,6 +126,8 @@ def cmd_eval(args: argparse.Namespace) -> int:
         split=args.split,
         limit=args.limit,
         on_issue=progress,
+        sandboxes=sandboxes,
+        extra_config=extra_config,
     )
     print()
     print((run_dir / "summary.md").read_text().split("\n\n| Issue")[0])
@@ -127,7 +165,18 @@ def build_parser() -> argparse.ArgumentParser:
     split.set_defaults(func=cmd_split)
 
     ev = sub.add_parser("eval", help="run a solver over the dataset")
-    ev.add_argument("--solver", default="baseline", choices=["baseline"])
+    ev.add_argument(
+        "--solver",
+        default="baseline",
+        choices=["baseline", "agent"],
+        help="baseline: free BM25 ranking; agent: LLM reproduce stage in Docker (costs money, "
+        "needs ANTHROPIC_API_KEY)",
+    )
+    ev.add_argument("--model", default="claude-sonnet-4-5", help="agent solver: model id")
+    ev.add_argument("--max-steps", type=int, default=20, help="agent solver: steps per stage")
+    ev.add_argument(
+        "--max-cost", type=float, default=0.5, help="agent solver: USD cap per issue's reproduce"
+    )
     ev.add_argument("--split", default="dev", choices=["dev", "test", "all"])
     ev.add_argument("--limit", type=int, help="only run the first N selected issues")
     ev.add_argument("--runs", type=Path, default=DEFAULT_RUNS, help="output directory")

@@ -25,3 +25,107 @@ def test_eval_and_show(local_remote, make_issue, tmp_path, capsys):
     [run_dir] = runs.iterdir()
     assert main(["show", str(run_dir)]) == 0
     assert "acme__widgets-1" in capsys.readouterr().out
+
+
+def test_agent_solver_needs_an_api_key(tmp_path, monkeypatch, capsys):
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    write_issues(tmp_path / "issues" / "x.jsonl", [_issue_stub()])
+    assert main(["--data", str(tmp_path), "eval", "--solver", "agent"]) == 2
+    assert "ANTHROPIC_API_KEY" in capsys.readouterr().err
+
+
+def test_agent_solver_needs_docker(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test")
+    monkeypatch.setattr("patchwork.sandbox.docker_available", lambda *a, **k: False)
+    write_issues(tmp_path / "issues" / "x.jsonl", [_issue_stub()])
+    assert main(["--data", str(tmp_path), "eval", "--solver", "agent"]) == 2
+    assert "Docker" in capsys.readouterr().err
+
+
+def test_agent_solver_end_to_end_reports_reproduction(
+    local_remote, make_issue, tmp_path, monkeypatch, capsys
+):
+    import subprocess
+
+    from patchwork.eval import AgentSolver
+    from patchwork.llm import FakeLLM, LLMResponse, ToolCall, Usage
+    from patchwork.sandbox import LocalSandboxProvider
+
+    root, base, fix = local_remote
+    patch = subprocess.run(
+        ["git", "diff", base, fix, "--", "src"],
+        cwd=root / "acme" / "widgets",
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    data, cache, runs = tmp_path / "data", tmp_path / "cache", tmp_path / "runs"
+    issue = make_issue(1, base, fix, split="dev", fix_patch=patch)
+    write_issues(data / "issues" / "acme__widgets.jsonl", [issue])
+    RepoCache(cache, remote_template=str(root / "{repo}")).ensure_clone("acme/widgets")
+    test = (
+        "from widgets.parser import parse_option\n\n\n"
+        "def test_eq():\n    assert parse_option('a=b=c') == ['a', 'b=c']\n"
+    )
+
+    def turn(name, call_id, **arguments):
+        return LLMResponse(
+            model="m",
+            tool_calls=[ToolCall(id=call_id, name=name, arguments=arguments)],
+            usage=Usage(tokens_in=10, tokens_out=5, cost_usd=0.01),
+        )
+
+    llm = FakeLLM(
+        [
+            turn("write_file", "1", path="tests/test_repro.py", content=test),
+            turn("submit_reproduction", "2", test_path="tests/test_repro.py", summary="s"),
+        ]
+    )
+    monkeypatch.setattr(
+        "patchwork.cli.build_agent",
+        lambda args: (
+            AgentSolver(llm, model=args.model),
+            LocalSandboxProvider({"PYTHONPATH": "src"}),
+        ),
+    )
+    code = main(
+        [
+            "--data",
+            str(data),
+            "--cache",
+            str(cache),
+            "eval",
+            "--solver",
+            "agent",
+            "--runs",
+            str(runs),
+        ]
+    )
+    out = capsys.readouterr().out
+    assert code == 0
+    assert "repro valid" in out
+    assert "Valid reproduction rate | 100.0% | 1" in out
+
+
+def _issue_stub():
+    from datetime import UTC, datetime
+
+    from patchwork.dataset.schema import Issue
+
+    return Issue(
+        id="a__b-1",
+        repo="a/b",
+        number=1,
+        title="t",
+        body="b",
+        labels=[],
+        created_at=datetime(2025, 1, 1, tzinfo=UTC),
+        base_commit="0" * 40,
+        fix_pr=2,
+        fix_commit="1" * 40,
+        src_files_changed=[],
+        test_files_changed=[],
+        fix_patch="x",
+        test_patch="",
+        split="dev",
+    )
